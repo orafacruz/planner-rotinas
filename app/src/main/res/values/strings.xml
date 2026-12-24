@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Planner</string>
+    <string name="tasks_widget_description">Widget de Tarefas da Semana</string>
+    <string name="routines_widget_description">Widget de Rotinas</string>
+    <string name="tasks_widget_name">Planner - Tarefas</string>
+    <string name="routines_widget_name">Planner - Rotinas</string>
+</resources>
