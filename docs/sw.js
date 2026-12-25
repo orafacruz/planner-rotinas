@@ -1,4 +1,4 @@
-const CACHE_NAME = "planner-web-shell-v5";
+const CACHE_NAME = "planner-web-shell-v7";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

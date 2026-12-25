@@ -530,6 +530,7 @@ fun RoutinesView(
                             isDark = isDarkMode,
                             showCategoryChip = true,
                             currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                            isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
                             dragHandleModifier = dragHandleModifier,
                             cardModifier = cardModifier,
                             hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
@@ -555,6 +556,7 @@ fun RoutinesView(
                                     isDark = isDarkMode,
                                     showCategoryChip = true,
                                     currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                                    isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
                                     showDragHandle = false,
                                     hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                     onCommentClick = { routineToComment = routine },
@@ -805,6 +807,7 @@ fun RoutinesView(
                                 isDark = isDarkMode,
                                 showCategoryChip = false,
                                 currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                                isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
                                 dragHandleModifier = dragHandleModifier,
                                 hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                 onCommentClick = { routineToComment = routine },
@@ -874,6 +877,7 @@ fun RoutinesView(
                                 isDark = isDarkMode,
                                 showCategoryChip = false,
                                 currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                                isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
                                 dragHandleModifier = dragHandleModifier,
                                 hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                 onCommentClick = { routineToComment = routine },
@@ -1346,6 +1350,7 @@ fun RoutineCardItem(
     isDark: Boolean = false,
     showCategoryChip: Boolean = false,
     currentStreak: Int = 0,
+    isWeeklyStreak: Boolean = false,
     showDragHandle: Boolean = true,
     dragHandleModifier: Modifier = Modifier,
     cardModifier: Modifier = Modifier,
@@ -1441,7 +1446,7 @@ fun RoutineCardItem(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (currentStreak >= 2) {
-                            StreakPill(days = currentStreak, isDark = isDark, compact = true)
+                            StreakPill(days = currentStreak, isDark = isDark, compact = true, isWeekly = isWeeklyStreak)
                         }
                         if (isWeeklyMet) {
                             Surface(

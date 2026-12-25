@@ -126,4 +126,95 @@ class RoutineAnalyticsTest {
         assertTrue(day4.isFuture)
         assertEquals(-1f, day4.ratio, 0.001f)
     }
+
+    @Test
+    fun getEffectiveWeeklyGoal_clampsToEligibleDaysCount() {
+        assertEquals(2, RoutineAnalytics.getEffectiveWeeklyGoal(weeklyGoal = 7, eligibleDays = setOf(Calendar.TUESDAY, Calendar.THURSDAY)))
+        assertEquals(3, RoutineAnalytics.getEffectiveWeeklyGoal(weeklyGoal = 3, eligibleDays = setOf(2, 3, 4, 5, 6)))
+        assertEquals(3, RoutineAnalytics.getEffectiveWeeklyGoal(weeklyGoal = 0, eligibleDays = setOf(Calendar.MONDAY, Calendar.WEDNESDAY, Calendar.FRIDAY)))
+        assertEquals(5, RoutineAnalytics.getEffectiveWeeklyGoal(weeklyGoal = 5, eligibleDays = emptySet()))
+    }
+
+    @Test
+    fun computeWeeklyProgress_grantsBonusOffDaysOnlyToHabits() {
+        val history = setOf(
+            "2026-10-05|Corrida|1", // Mon
+            "2026-10-07|Corrida|1", // Wed
+            "2026-10-10|Corrida|1", // Sat bonus!
+            "2026-10-05|Doce|0"     // Mon limit 0 ok; weekend missing must NOT count as bonus
+        )
+        val index = RoutineAnalytics.computeHistoryIndex(history)
+        val weekdays = setOf(
+            Calendar.MONDAY,
+            Calendar.TUESDAY,
+            Calendar.WEDNESDAY,
+            Calendar.THURSDAY,
+            Calendar.FRIDAY
+        )
+
+        val habit = RoutineAnalytics.computeWeeklyProgress(
+            routine = "Corrida",
+            dailyGoal = 1,
+            weeklyGoal = 3,
+            isNegative = false,
+            eligibleDays = weekdays,
+            todayCount = 0, // Sunday
+            historyIndex = index,
+            todayStr = "2026-10-11"
+        )
+        assertEquals(2, habit.eligibleDone)
+        assertEquals(1, habit.bonusDays)
+        assertEquals(3, habit.daysDone)
+        assertEquals(3, habit.weeklyGoal)
+        assertEquals(1f, habit.rate, 0.001f)
+        assertTrue(habit.isWeeklyStreak)
+
+        val avoid = RoutineAnalytics.computeWeeklyProgress(
+            routine = "Doce",
+            dailyGoal = 0,
+            weeklyGoal = 3,
+            isNegative = true,
+            eligibleDays = weekdays,
+            todayCount = 0,
+            historyIndex = index,
+            todayStr = "2026-10-11"
+        )
+        assertEquals(0, avoid.bonusDays)
+        assertEquals(5, avoid.eligibleDone)
+        assertEquals(5, avoid.daysDone)
+    }
+
+    @Test
+    fun computeRoutineStreaks_usesWeeklyModeWithGraceWeekForFlexibleRoutines() {
+        val history = setOf(
+            "2026-09-28|Academia|1", // W1 Mon
+            "2026-09-30|Academia|1", // W1 Wed
+            "2026-10-02|Academia|1", // W1 Fri (3/3)
+            "2026-10-05|Academia|1", // W2 Mon
+            "2026-10-07|Academia|1", // W2 Wed
+            "2026-10-10|Academia|1"  // W2 Sat bonus (3/3)
+        )
+        val index = RoutineAnalytics.computeHistoryIndex(history)
+        val weekdays = setOf(
+            Calendar.MONDAY,
+            Calendar.TUESDAY,
+            Calendar.WEDNESDAY,
+            Calendar.THURSDAY,
+            Calendar.FRIDAY
+        )
+        val stats = RoutineAnalytics.computeRoutineStreaks(
+            routines = listOf("Academia"),
+            routineCounts = mapOf("Academia" to 0), // W3 Tuesday morning
+            routineGoals = mapOf("Academia" to 1),
+            routineNegativeStatus = mapOf("Academia" to false),
+            routineEligibleDays = mapOf("Academia" to weekdays),
+            historyIndex = index,
+            todayStr = "2026-10-13",
+            routineWeeklyGoals = mapOf("Academia" to 3)
+        )["Academia"]!!
+
+        assertTrue(stats.isWeeklyStreak)
+        assertEquals(2, stats.currentStreak)
+        assertEquals(2, stats.bestStreak)
+    }
 }

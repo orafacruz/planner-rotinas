@@ -787,10 +787,10 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
                                     }
                                 }
                                 if (streak.currentStreak > 0) {
-                                    StreakPill(days = streak.currentStreak, isDark = isDarkMode, compact = true)
+                                    StreakPill(days = streak.currentStreak, isDark = isDarkMode, compact = true, isWeekly = streak.isWeeklyStreak)
                                 }
                                 if (streak.bestStreak > 0) {
-                                    BestStreakPill(days = streak.bestStreak, isDark = isDarkMode)
+                                    BestStreakPill(days = streak.bestStreak, isDark = isDarkMode, isWeekly = streak.isWeeklyStreak)
                                 }
                             }
                         }
@@ -879,10 +879,10 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
                                     }
                                 }
                                 if (streak.currentStreak > 0) {
-                                    StreakPill(days = streak.currentStreak, isDark = isDarkMode, compact = true)
+                                    StreakPill(days = streak.currentStreak, isDark = isDarkMode, compact = true, isWeekly = streak.isWeeklyStreak)
                                 }
                                 if (streak.bestStreak > 0) {
-                                    BestStreakPill(days = streak.bestStreak, isDark = isDarkMode)
+                                    BestStreakPill(days = streak.bestStreak, isDark = isDarkMode, isWeekly = streak.isWeeklyStreak)
                                 }
                             }
                         }
@@ -1167,10 +1167,10 @@ fun RoutineChartSection(
                         }
                     }
                     if (selectedStreak.currentStreak > 0) {
-                        StreakPill(days = selectedStreak.currentStreak, isDark = isDarkMode)
+                        StreakPill(days = selectedStreak.currentStreak, isDark = isDarkMode, isWeekly = selectedStreak.isWeeklyStreak)
                     }
                     if (selectedStreak.bestStreak > 0) {
-                        BestStreakPill(days = selectedStreak.bestStreak, isDark = isDarkMode, showLabel = true)
+                        BestStreakPill(days = selectedStreak.bestStreak, isDark = isDarkMode, showLabel = true, isWeekly = selectedStreak.isWeeklyStreak)
                     }
                 }
             }
@@ -1347,8 +1347,9 @@ fun exportPdf(
     val ratePercent = if (totalEligibleDays == 0) 0 else ((successes.toFloat() / totalEligibleDays.toFloat()) * 100).toInt()
     canvas.drawText("Dias com sucesso: $successes / $totalEligibleDays ($ratePercent%)", 50f, y, paint)
     y += 20f
+    val streakUnit = if (streakStats.isWeeklyStreak) "semanas" else "dias"
     canvas.drawText(
-        "Sequência atual: ${streakStats.currentStreak} dias  |  Recorde: ${streakStats.bestStreak} dias",
+        "Sequência atual: ${streakStats.currentStreak} $streakUnit  |  Recorde: ${streakStats.bestStreak} $streakUnit",
         50f,
         y,
         paint

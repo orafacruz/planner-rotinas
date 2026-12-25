@@ -132,13 +132,27 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(logId);
     }
 
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'rafaelcruz2102@gmail.com';
+    }
+
     function isValidFeedback(data) {
-      return data.keys().hasAll(['userId', 'userEmail', 'topics', 'message', 'page', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'userEmail', 'topics', 'message', 'page', 'createdAt'])
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'protocol', 'rating', 'topics', 'message',
+          'page', 'allowContact', 'deviceInfo', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userEmail', 'protocol', 'rating', 'topics', 'message',
+          'page', 'allowContact', 'deviceInfo', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
         && data.userId == request.auth.uid
         && data.userEmail is string
         && data.userEmail == request.auth.token.email
         && data.userEmail.size() <= 160
+        && data.protocol is string && data.protocol.matches('^FB-[A-Z0-9]{4,8}$')
+        && data.rating is int && data.rating >= 0 && data.rating <= 5
         && data.topics is list
         && data.topics.size() <= 5
         && data.topics.hasOnly(['o_que_gostei', 'o_que_pode_melhorar', 'encontrei_erro', 'sugestao_recurso', 'visual_usabilidade'])
@@ -146,17 +160,34 @@ service cloud.firestore {
         && data.message.size() >= 3
         && data.message.size() <= 2000
         && data.page in ['routines', 'insights', 'categories', 'account']
+        && data.allowContact is bool
+        && data.deviceInfo is string && data.deviceInfo.size() <= 120
+        && data.status == 'novo'
+        && data.adminNote == ''
         && data.createdAt is timestamp
-        && data.createdAt <= request.time;
+        && data.createdAt <= request.time
+        && data.updatedAt is timestamp
+        && data.updatedAt <= request.time;
     }
 
-    // ---- Immutable feedback submissions (read directly in Firebase Console) ----
+    // ---- Feedback submissions (users track their own; admin manages all) ----
     match /feedback/{feedbackId} {
       allow create: if isSignedIn()
         && isValidId(feedbackId)
         && isValidFeedback(request.resource.data);
-      allow get: if isSignedIn() && isValidId(feedbackId) && resource.data.userId == request.auth.uid;
-      allow list, update, delete: if false;
+      allow get: if isSignedIn()
+        && isValidId(feedbackId)
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin()
+        && isValidId(feedbackId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
+        && request.resource.data.status in ['novo', 'em_analise', 'concluido', 'arquivado']
+        && request.resource.data.adminNote is string
+        && request.resource.data.adminNote.size() <= 1000
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedAt <= request.time;
+      allow delete: if isAdmin() && isValidId(feedbackId);
     }
 
     // ---- Default deny catch-all ----

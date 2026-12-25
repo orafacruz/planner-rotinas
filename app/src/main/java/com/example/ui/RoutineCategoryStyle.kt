@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +44,8 @@ object RoutineCategoryStyle {
         "school" to "Estudo",
         "money" to "Finanças",
         "cafe" to "Pausa",
+        "games" to "Lazer",
+        "dice" to "Jogos",
         "shopping" to "Rotina",
         "star" to "Geral"
     )
@@ -163,6 +167,8 @@ object RoutineCategoryStyle {
         "school" -> Icons.Default.School
         "money" -> Icons.Default.AttachMoney
         "cafe" -> Icons.Default.LocalCafe
+        "games" -> Icons.Default.SportsEsports
+        "dice" -> Icons.Default.Casino
         "shopping" -> Icons.Default.ShoppingBag
         else -> Icons.Default.Star
     }

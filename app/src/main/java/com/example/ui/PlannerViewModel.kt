@@ -613,6 +613,7 @@ class PlannerViewModel(
         val goalsSnapshot = _routineGoals.value
         val negSnapshot = _routineNegativeStatus.value
         val eligibleSnapshot = _routineEligibleDays.value
+        val weeklyGoalsSnapshot = _routineWeeklyGoals.value
         val indexSnapshot = cachedHistoryIndex
         val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale("pt", "BR")).format(java.util.Date())
 
@@ -625,7 +626,8 @@ class PlannerViewModel(
                 routineNegativeStatus = negSnapshot,
                 routineEligibleDays = eligibleSnapshot,
                 historyIndex = indexSnapshot,
-                todayStr = todayStr
+                todayStr = todayStr,
+                routineWeeklyGoals = weeklyGoalsSnapshot
             )
             _routineStreaks.value = computed
         }
@@ -690,7 +692,6 @@ class PlannerViewModel(
 
         val routineRates = mutableMapOf<String, Float>()
         val routineDaysDoneMap = mutableMapOf<String, Int>()
-        val checkCal = java.util.Calendar.getInstance()
         val currentCounts = _routineCounts.value
         val goals = _routineGoals.value
         val weeklyGoals = _routineWeeklyGoals.value
@@ -698,36 +699,24 @@ class PlannerViewModel(
         val eligibleMap = _routineEligibleDays.value
 
         _routines.value.forEach { routine ->
-            var daysDone = 0
             val goal = goals[routine] ?: prefs.getRoutineGoal(routine)
             val weeklyGoal = weeklyGoals[routine] ?: prefs.getRoutineWeeklyGoal(routine)
             val isNegative = negStatus[routine] ?: prefs.isRoutineNegative(routine)
             val eligibleDays = eligibleMap[routine] ?: prefs.getRoutineEligibleDays(routine)
+            val todayCount = currentCounts[routine] ?: prefs.getRoutineCount(routine)
 
-            val minDate = routineMinDates[routine] ?: todayStr
-
-            thisWeekDays.forEach { dateStr ->
-                val dateObj = try { sdf.parse(dateStr) } catch (e: Exception) { null }
-                val currentDayOfWeek = if (dateObj != null) {
-                    checkCal.time = dateObj
-                    checkCal.get(java.util.Calendar.DAY_OF_WEEK)
-                } else 1
-
-                if (currentDayOfWeek in eligibleDays && dateStr >= minDate && dateStr <= todayStr) {
-                    val count = if (dateStr == todayStr) {
-                        currentCounts[routine] ?: prefs.getRoutineCount(routine)
-                    } else {
-                        historyCounts["$dateStr|$routine"] ?: 0
-                    }
-                    if (RoutineAnalytics.isRoutineDaySuccessful(count, goal, isNegative)) {
-                        daysDone++
-                    }
-                }
-            }
-
-            routineDaysDoneMap[routine] = daysDone
-            val effectiveWeeklyGoal = minOf(weeklyGoal, eligibleDays.size).coerceAtLeast(1)
-            routineRates[routine] = (daysDone.toFloat() / effectiveWeeklyGoal.toFloat()).coerceIn(0f, 1f)
+            val weekly = RoutineAnalytics.computeWeeklyProgress(
+                routine = routine,
+                dailyGoal = goal,
+                weeklyGoal = weeklyGoal,
+                isNegative = isNegative,
+                eligibleDays = eligibleDays,
+                todayCount = todayCount,
+                historyIndex = cachedHistoryIndex,
+                todayStr = todayStr
+            )
+            routineDaysDoneMap[routine] = weekly.daysDone
+            routineRates[routine] = weekly.rate
         }
         _weeklyRoutineDaysCompleted.value = routineDaysDoneMap
         _weeklyRoutineRates.value = routineRates
@@ -748,6 +737,7 @@ class PlannerViewModel(
         prefs.setRoutineWeeklyGoal(routine, goal)
         updateRoutineWeeklyGoals()
         updateWeeklyRates()
+        updateRoutineStreaks()
         com.example.widget.WidgetUpdater.updateRoutinesWidget(prefs.context)
         com.example.data.ActionLogger.log(prefs.context, "Alterou a meta semanal da rotina '$routine' para $goal")
         pushRoutineToCloud(routine)

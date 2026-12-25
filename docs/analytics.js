@@ -51,6 +51,60 @@ export function buildLogLookup(logs) {
   return { byDateAndRoutine, minDateByRoutine, commentsByDateAndRoutine };
 }
 
+function getMondayOfWeek(dateObj) {
+  const jsDay = dateObj.getDay(); // 0=Sun..6=Sat
+  const daysToMonday = jsDay === 0 ? 6 : jsDay - 1;
+  return new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate() - daysToMonday);
+}
+
+export function getEffectiveEligibleDays(routine) {
+  if (Array.isArray(routine?.eligibleDays) && routine.eligibleDays.length) {
+    const clean = [...new Set(routine.eligibleDays.map(Number).filter((d) => d >= 1 && d <= 7))];
+    if (clean.length) return new Set(clean);
+  }
+  return new Set(DEFAULT_ELIGIBLE_DAYS);
+}
+
+export function getEffectiveWeeklyGoal(routine) {
+  const eligible = getEffectiveEligibleDays(routine);
+  const raw = Number(routine?.weeklyGoal);
+  const base = Number.isFinite(raw) && raw >= 1 ? Math.trunc(raw) : 7;
+  return Math.max(1, Math.min(base, eligible.size));
+}
+
+export function isRoutineEligibleOnDate(routine, dateStr) {
+  const dateObj = parseDateLocal(dateStr);
+  if (!dateObj) return true;
+  const eligible = getEffectiveEligibleDays(routine);
+  return eligible.has(toCalendarDayOfWeek(dateObj));
+}
+
+export function computeCategoryTodaySummary(catRoutines, lookup, todayStr = toLocalDateStr()) {
+  let eligibleCount = 0;
+  let metCount = 0;
+  let offCount = 0;
+
+  for (const r of catRoutines) {
+    if (!isRoutineEligibleOnDate(r, todayStr)) {
+      offCount++;
+      continue;
+    }
+    eligibleCount++;
+    const count = lookup.byDateAndRoutine.get(`${todayStr}|${r.id}`) || 0;
+    if (isRoutineDaySuccessful(count, r.dailyGoal, Boolean(r.negative))) {
+      metCount++;
+    }
+  }
+
+  return {
+    totalRoutines: catRoutines.length,
+    eligibleCount,
+    metCount,
+    offCount,
+    ratio: eligibleCount > 0 ? metCount / eligibleCount : 0,
+  };
+}
+
 export function computeRoutineStreaks(routines, lookup, todayStr = toLocalDateStr()) {
   const result = new Map();
   if (!routines.length) return result;
@@ -71,22 +125,92 @@ export function computeRoutineStreaks(routines, lookup, todayStr = toLocalDateSt
     dayKeyList.push({
       dateStr: toLocalDateStr(cursor),
       dayOfWeek: toCalendarDayOfWeek(cursor),
+      dateObj: new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate()),
     });
     cursor.setDate(cursor.getDate() + 1);
     safety++;
   }
   if (!dayKeyList.length || dayKeyList[dayKeyList.length - 1].dateStr !== todayStr) {
-    dayKeyList.push({ dateStr: todayStr, dayOfWeek: toCalendarDayOfWeek(todayDate) });
+    dayKeyList.push({
+      dateStr: todayStr,
+      dayOfWeek: toCalendarDayOfWeek(todayDate),
+      dateObj: new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate()),
+    });
   }
 
   for (const r of routines) {
-    const eligible = new Set(
-      Array.isArray(r.eligibleDays) && r.eligibleDays.length ? r.eligibleDays : DEFAULT_ELIGIBLE_DAYS
-    );
+    const eligible = getEffectiveEligibleDays(r);
+    const effectiveWeeklyGoal = getEffectiveWeeklyGoal(r);
+    const isWeeklyMode = effectiveWeeklyGoal < eligible.size;
     const minDate = lookup.minDateByRoutine.get(r.id) || todayStr;
     const goal = r.dailyGoal;
     const negative = Boolean(r.negative);
 
+    if (isWeeklyMode) {
+      // Flexible routine: count consecutive Monday–Sunday weeks meeting effectiveWeeklyGoal.
+      // Bonus off-days count for habits (!negative), never for avoidance routines.
+      const weekTotals = new Map();
+      const firstMonday = getMondayOfWeek(parseDateLocal(minDate) || todayDate);
+      const currentMonday = getMondayOfWeek(todayDate);
+      const weekKeys = [];
+      const wc = new Date(firstMonday.getFullYear(), firstMonday.getMonth(), firstMonday.getDate());
+      let wSafety = 0;
+      while (wc <= currentMonday && wSafety < 200) {
+        const key = toLocalDateStr(wc);
+        weekKeys.push(key);
+        weekTotals.set(key, 0);
+        wc.setDate(wc.getDate() + 7);
+        wSafety++;
+      }
+
+      for (const day of dayKeyList) {
+        if (day.dateStr < minDate) continue;
+        const isEligible = eligible.has(day.dayOfWeek);
+        if (!isEligible && negative) continue; // No free bonus for avoidance on rest days
+        const count = lookup.byDateAndRoutine.get(`${day.dateStr}|${r.id}`) || 0;
+        if (isRoutineDaySuccessful(count, goal, negative)) {
+          const wKey = toLocalDateStr(getMondayOfWeek(day.dateObj));
+          if (weekTotals.has(wKey)) {
+            weekTotals.set(wKey, weekTotals.get(wKey) + 1);
+          }
+        }
+      }
+
+      let running = 0;
+      let best = 0;
+      for (const wKey of weekKeys) {
+        if ((weekTotals.get(wKey) || 0) >= effectiveWeeklyGoal) {
+          running++;
+          if (running > best) best = running;
+        } else {
+          running = 0;
+        }
+      }
+
+      const lastIdx = weekKeys.length - 1;
+      const lastWeekDone = lastIdx >= 0 ? weekTotals.get(weekKeys[lastIdx]) || 0 : 0;
+      const isCurrentWeekSuccess = lastWeekDone >= effectiveWeeklyGoal;
+      // Grace period for the current unfinished week so Monday morning never looks broken
+      const startWeekIdx = lastIdx >= 0 && !isCurrentWeekSuccess ? lastIdx - 1 : lastIdx;
+
+      let current = 0;
+      for (let i = startWeekIdx; i >= 0; i--) {
+        if ((weekTotals.get(weekKeys[i]) || 0) >= effectiveWeeklyGoal) {
+          current++;
+        } else {
+          break;
+        }
+      }
+
+      result.set(r.id, {
+        currentStreak: current,
+        bestStreak: best,
+        isWeeklyStreak: true,
+      });
+      continue;
+    }
+
+    // Strict routine: daily streak across eligible days
     let running = 0;
     let best = 0;
     for (const day of dayKeyList) {
@@ -122,41 +246,50 @@ export function computeRoutineStreaks(routines, lookup, todayStr = toLocalDateSt
       }
     }
 
-    result.set(r.id, { currentStreak: current, bestStreak: best });
+    result.set(r.id, {
+      currentStreak: current,
+      bestStreak: best,
+      isWeeklyStreak: false,
+    });
   }
   return result;
 }
 
 export function computeWeeklyProgress(routine, lookup, todayStr = toLocalDateStr()) {
   const today = parseDateLocal(todayStr) || new Date();
-  const jsDay = today.getDay(); // 0=Sun..6=Sat
-  const daysToMonday = jsDay === 0 ? 6 : jsDay - 1;
-  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysToMonday);
+  const monday = getMondayOfWeek(today);
 
-  const eligible = new Set(
-    Array.isArray(routine.eligibleDays) && routine.eligibleDays.length
-      ? routine.eligibleDays
-      : DEFAULT_ELIGIBLE_DAYS
-  );
+  const eligible = getEffectiveEligibleDays(routine);
+  const negative = Boolean(routine.negative);
   const minDate = lookup.minDateByRoutine.get(routine.id) || todayStr;
-  let daysDone = 0;
+  let eligibleDone = 0;
+  let bonusDays = 0;
 
   for (let i = 0; i < 7; i++) {
     const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
     const dStr = toLocalDateStr(d);
     const calDow = toCalendarDayOfWeek(d);
-    if (dStr >= minDate && dStr <= todayStr && eligible.has(calDow)) {
-      const count = lookup.byDateAndRoutine.get(`${dStr}|${routine.id}`) || 0;
-      if (isRoutineDaySuccessful(count, routine.dailyGoal, Boolean(routine.negative))) {
-        daysDone++;
+    if (dStr < minDate || dStr > todayStr) continue;
+    const count = lookup.byDateAndRoutine.get(`${dStr}|${routine.id}`) || 0;
+    const isEligible = eligible.has(calDow);
+    if (isEligible) {
+      if (isRoutineDaySuccessful(count, routine.dailyGoal, negative)) {
+        eligibleDone++;
       }
+    } else if (!negative && isRoutineDaySuccessful(count, routine.dailyGoal, false)) {
+      // Bonus off-days apply ONLY to positive habits, never to avoidance limits
+      bonusDays++;
     }
   }
 
-  const effectiveGoal = Math.max(1, Math.min(Number(routine.weeklyGoal) || 7, eligible.size));
+  const effectiveGoal = getEffectiveWeeklyGoal(routine);
+  const daysDone = eligibleDone + bonusDays;
   return {
     daysDone,
+    eligibleDone,
+    bonusDays,
     weeklyGoal: effectiveGoal,
+    isWeeklyStreak: effectiveGoal < eligible.size,
     rate: Math.min(1, Math.max(0, daysDone / effectiveGoal)),
   };
 }

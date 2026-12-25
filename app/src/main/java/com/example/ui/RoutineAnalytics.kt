@@ -8,7 +8,17 @@ import java.util.Locale
 
 data class RoutineStreakStats(
     val currentStreak: Int = 0,
-    val bestStreak: Int = 0
+    val bestStreak: Int = 0,
+    val isWeeklyStreak: Boolean = false
+)
+
+data class WeeklyProgressStats(
+    val daysDone: Int = 0,
+    val eligibleDone: Int = 0,
+    val bonusDays: Int = 0,
+    val weeklyGoal: Int = 7,
+    val isWeeklyStreak: Boolean = false,
+    val rate: Float = 0f
 )
 
 data class CategoryInsightStats(
@@ -70,6 +80,90 @@ object RoutineAnalytics {
         return HistoryIndex(counts, minDates, dates)
     }
 
+    private fun normalizeEligibleDays(raw: Set<Int>?): Set<Int> {
+        val clean = raw?.filter { it in 1..7 }?.toSet().orEmpty()
+        return if (clean.isEmpty()) defaultEligibleDays else clean
+    }
+
+    private fun mondayOfWeek(date: Date): Date {
+        val cal = Calendar.getInstance()
+        cal.time = date
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val dow = cal.get(Calendar.DAY_OF_WEEK) // 1=Sun..7=Sat
+        val daysToMonday = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
+        cal.add(Calendar.DAY_OF_YEAR, -daysToMonday)
+        return cal.time
+    }
+
+    fun getEffectiveWeeklyGoal(weeklyGoal: Int, eligibleDays: Set<Int>?): Int {
+        val normalized = normalizeEligibleDays(eligibleDays)
+        val base = if (weeklyGoal >= 1) weeklyGoal else 7
+        return minOf(base, normalized.size).coerceAtLeast(1)
+    }
+
+    fun isRoutineEligibleOnDate(
+        eligibleDays: Set<Int>?,
+        dateStr: String
+    ): Boolean {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val parsed = try { sdf.parse(dateStr) } catch (_: Exception) { null } ?: return true
+        val cal = Calendar.getInstance()
+        cal.time = parsed
+        return cal.get(Calendar.DAY_OF_WEEK) in normalizeEligibleDays(eligibleDays)
+    }
+
+    fun computeWeeklyProgress(
+        routine: String,
+        dailyGoal: Int,
+        weeklyGoal: Int,
+        isNegative: Boolean,
+        eligibleDays: Set<Int>?,
+        todayCount: Int,
+        historyIndex: HistoryIndex,
+        todayStr: String = SimpleDateFormat("yyyy-MM-dd", Locale("pt", "BR")).format(Date())
+    ): WeeklyProgressStats {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val todayDate = try { sdf.parse(todayStr) } catch (_: Exception) { Date() } ?: Date()
+        val monday = mondayOfWeek(todayDate)
+        val normalizedEligible = normalizeEligibleDays(eligibleDays)
+        val minDate = historyIndex.minDateByRoutine[routine] ?: todayStr
+        val cal = Calendar.getInstance()
+        cal.time = monday
+
+        var eligibleDone = 0
+        var bonusDays = 0
+        for (i in 0..6) {
+            val dStr = sdf.format(cal.time)
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            if (dStr >= minDate && dStr <= todayStr) {
+                val count = if (dStr == todayStr) todayCount else (historyIndex.countsByDateAndRoutine["$dStr|$routine"] ?: 0)
+                if (dow in normalizedEligible) {
+                    if (isRoutineDaySuccessful(count, dailyGoal, isNegative)) {
+                        eligibleDone++
+                    }
+                } else if (!isNegative && isRoutineDaySuccessful(count, dailyGoal, false)) {
+                    // Bonus off-days apply ONLY to positive habits, never to avoidance limits
+                    bonusDays++
+                }
+            }
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+
+        val effectiveGoal = getEffectiveWeeklyGoal(weeklyGoal, normalizedEligible)
+        val daysDone = eligibleDone + bonusDays
+        return WeeklyProgressStats(
+            daysDone = daysDone,
+            eligibleDone = eligibleDone,
+            bonusDays = bonusDays,
+            weeklyGoal = effectiveGoal,
+            isWeeklyStreak = effectiveGoal < normalizedEligible.size,
+            rate = (daysDone.toFloat() / effectiveGoal.toFloat()).coerceIn(0f, 1f)
+        )
+    }
+
     fun computeRoutineStreaks(
         routines: List<String>,
         routineCounts: Map<String, Int>,
@@ -77,7 +171,8 @@ object RoutineAnalytics {
         routineNegativeStatus: Map<String, Boolean>,
         routineEligibleDays: Map<String, Set<Int>>,
         historyIndex: HistoryIndex,
-        todayStr: String = SimpleDateFormat("yyyy-MM-dd", Locale("pt", "BR")).format(Date())
+        todayStr: String = SimpleDateFormat("yyyy-MM-dd", Locale("pt", "BR")).format(Date()),
+        routineWeeklyGoals: Map<String, Int> = emptyMap()
     ): Map<String, RoutineStreakStats> {
         if (routines.isEmpty()) return emptyMap()
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -88,7 +183,7 @@ object RoutineAnalytics {
         } ?: return routines.associateWith { RoutineStreakStats() }
 
         val cal = Calendar.getInstance()
-        val dayKeyList = ArrayList<Pair<String, Int>>()
+        val dayKeyList = ArrayList<Triple<String, Int, Date>>()
         val globalMinDate = historyIndex.minDateByRoutine.values.minOrNull() ?: todayStr
         val startStr = if (globalMinDate <= todayStr) globalMinDate else todayStr
         val startDate = try {
@@ -102,25 +197,92 @@ object RoutineAnalytics {
         val maxDays = 1095
         var safety = 0
         while (!cal.time.after(todayDate) && safety < maxDays) {
-            dayKeyList.add(sdf.format(cal.time) to cal.get(Calendar.DAY_OF_WEEK))
+            dayKeyList.add(Triple(sdf.format(cal.time), cal.get(Calendar.DAY_OF_WEEK), cal.time))
             cal.add(Calendar.DAY_OF_YEAR, 1)
             safety++
         }
         if (dayKeyList.isEmpty() || dayKeyList.last().first != todayStr) {
             cal.time = todayDate
-            dayKeyList.add(todayStr to cal.get(Calendar.DAY_OF_WEEK))
+            dayKeyList.add(Triple(todayStr, cal.get(Calendar.DAY_OF_WEEK), todayDate))
         }
 
         val countsMap = historyIndex.countsByDateAndRoutine
         return routines.associateWith { routine ->
             val goal = routineGoals[routine] ?: 1
             val isNegative = routineNegativeStatus[routine] ?: false
-            val eligibleDays = routineEligibleDays[routine] ?: defaultEligibleDays
+            val eligibleDays = normalizeEligibleDays(routineEligibleDays[routine])
+            val rawWeekly = routineWeeklyGoals[routine] ?: 7
+            val effectiveWeeklyGoal = getEffectiveWeeklyGoal(rawWeekly, eligibleDays)
+            val isWeeklyMode = effectiveWeeklyGoal < eligibleDays.size
             val minDate = historyIndex.minDateByRoutine[routine] ?: todayStr
+
+            if (isWeeklyMode) {
+                val weekTotals = LinkedHashMap<String, Int>()
+                val minDateObj = try { sdf.parse(minDate) } catch (_: Exception) { todayDate } ?: todayDate
+                val firstMonday = mondayOfWeek(minDateObj)
+                val currentMonday = mondayOfWeek(todayDate)
+                val wc = Calendar.getInstance()
+                wc.time = firstMonday
+                val weekKeys = ArrayList<String>()
+                var wSafety = 0
+                while (!wc.time.after(currentMonday) && wSafety < 200) {
+                    val key = sdf.format(wc.time)
+                    weekKeys.add(key)
+                    weekTotals[key] = 0
+                    wc.add(Calendar.DAY_OF_YEAR, 7)
+                    wSafety++
+                }
+
+                for ((dateStr, dayOfWeek, dateObj) in dayKeyList) {
+                    if (dateStr < minDate) continue
+                    val isEligible = dayOfWeek in eligibleDays
+                    if (!isEligible && isNegative) continue
+                    val count = if (dateStr == todayStr) {
+                        routineCounts[routine] ?: 0
+                    } else {
+                        countsMap["$dateStr|$routine"] ?: 0
+                    }
+                    if (isRoutineDaySuccessful(count, goal, isNegative)) {
+                        val wKey = sdf.format(mondayOfWeek(dateObj))
+                        if (wKey in weekTotals) {
+                            weekTotals[wKey] = (weekTotals[wKey] ?: 0) + 1
+                        }
+                    }
+                }
+
+                var running = 0
+                var best = 0
+                for (wKey in weekKeys) {
+                    if ((weekTotals[wKey] ?: 0) >= effectiveWeeklyGoal) {
+                        running++
+                        if (running > best) best = running
+                    } else {
+                        running = 0
+                    }
+                }
+
+                val lastIdx = weekKeys.lastIndex
+                val lastWeekDone = if (lastIdx >= 0) weekTotals[weekKeys[lastIdx]] ?: 0 else 0
+                val startWeekIdx = if (lastIdx >= 0 && lastWeekDone < effectiveWeeklyGoal) lastIdx - 1 else lastIdx
+                var current = 0
+                for (i in startWeekIdx downTo 0) {
+                    if ((weekTotals[weekKeys[i]] ?: 0) >= effectiveWeeklyGoal) {
+                        current++
+                    } else {
+                        break
+                    }
+                }
+
+                return@associateWith RoutineStreakStats(
+                    currentStreak = current,
+                    bestStreak = best,
+                    isWeeklyStreak = true
+                )
+            }
 
             var running = 0
             var best = 0
-            for ((dateStr, dayOfWeek) in dayKeyList) {
+            for ((dateStr, dayOfWeek, _) in dayKeyList) {
                 if (dateStr < minDate || dayOfWeek !in eligibleDays) continue
                 val count = if (dateStr == todayStr) {
                     routineCounts[routine] ?: 0
@@ -148,7 +310,7 @@ object RoutineAnalytics {
                 dayKeyList.lastIndex
             }
             for (i in startIndex downTo 0) {
-                val (dateStr, dayOfWeek) = dayKeyList[i]
+                val (dateStr, dayOfWeek, _) = dayKeyList[i]
                 if (dateStr < minDate) break
                 if (dayOfWeek !in eligibleDays) continue
                 val count = if (dateStr == todayStr) {
@@ -163,7 +325,7 @@ object RoutineAnalytics {
                 }
             }
 
-            RoutineStreakStats(currentStreak = current, bestStreak = best)
+            RoutineStreakStats(currentStreak = current, bestStreak = best, isWeeklyStreak = false)
         }
     }
 

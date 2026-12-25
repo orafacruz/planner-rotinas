@@ -10,6 +10,8 @@ import {
   getFirestore,
   collection,
   doc,
+  query,
+  where,
   onSnapshot,
   setDoc,
   updateDoc,
@@ -19,6 +21,42 @@ import {
 
 // IMPORTANT: Named database shared with the Android app
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b";
+export const ADMIN_EMAIL = "rafaelcruz2102@gmail.com";
+
+export function isAdminUser(user) {
+  return Boolean(user?.email && String(user.email).trim().toLowerCase() === ADMIN_EMAIL);
+}
+
+function generateProtocolCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      code += alphabet[b % alphabet.length];
+    }
+  } else {
+    for (let i = 0; i < 6; i++) {
+      code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+  }
+  return `FB-${code}`;
+}
+
+function getDeviceInfoLabel() {
+  const width = typeof window !== "undefined" ? window.innerWidth : 0;
+  const kind = width && width < 760 ? "Mobile" : "Desktop";
+  return `${kind} · ${width}px`.slice(0, 120);
+}
+
+function sortByCreatedDesc(items) {
+  return items.sort((a, b) => {
+    const aMs = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+    const bMs = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+    return bMs - aMs;
+  });
+}
 
 export function slugifyId(input, maxLen = 40) {
   return String(input || "")
@@ -228,7 +266,7 @@ export class PlannerCloud {
     }
   }
 
-  async submitFeedback(user, { topics, message, page }) {
+  async submitFeedback(user, { rating = 0, topics = [], message = "", page = "routines", allowContact = true }) {
     const allowedTopics = new Set([
       "o_que_gostei",
       "o_que_pode_melhorar",
@@ -237,6 +275,7 @@ export class PlannerCloud {
       "visual_usabilidade",
     ]);
     const allowedPages = new Set(["routines", "insights", "categories", "account"]);
+    const cleanRating = Math.max(0, Math.min(5, Math.trunc(Number(rating) || 0)));
     const cleanTopics = Array.isArray(topics)
       ? [...new Set(topics.filter((t) => allowedTopics.has(t)))].slice(0, 5)
       : [];
@@ -245,14 +284,64 @@ export class PlannerCloud {
       throw new Error("Escreva pelo menos 3 caracteres no seu comentário.");
     }
     const cleanPage = allowedPages.has(page) ? page : "routines";
+    const protocol = generateProtocolCode();
     const id = `fb_${Date.now()}_${shortIdSuffix()}`;
     await setDoc(doc(this.db, "feedback", id), {
       userId: user.uid,
       userEmail: String(user.email || "").slice(0, 160),
+      protocol,
+      rating: cleanRating,
       topics: cleanTopics,
       message: cleanMessage,
       page: cleanPage,
+      allowContact: Boolean(allowContact),
+      deviceInfo: getDeviceInfoLabel(),
+      status: "novo",
+      adminNote: "",
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
+    return { id, protocol, rating: cleanRating, topics: cleanTopics };
+  }
+
+  subscribeMyFeedback(uid, onItems, onError) {
+    // Sort client-side to avoid requiring a composite Firestore index
+    const q = query(collection(this.db, "feedback"), where("userId", "==", uid));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const items = sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        onItems(items);
+      },
+      (err) => onError?.(err)
+    );
+  }
+
+  subscribeAllFeedback(onItems, onError) {
+    return onSnapshot(
+      collection(this.db, "feedback"),
+      (snap) => {
+        const items = sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        onItems(items);
+      },
+      (err) => onError?.(err)
+    );
+  }
+
+  async updateFeedbackItem(id, { status, adminNote }) {
+    const allowedStatuses = new Set(["novo", "em_analise", "concluido", "arquivado"]);
+    if (!allowedStatuses.has(status)) {
+      throw new Error("Status inválido.");
+    }
+    const cleanNote = String(adminNote ?? "").trim().slice(0, 1000);
+    await updateDoc(doc(this.db, "feedback", id), {
+      status,
+      adminNote: cleanNote,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  async deleteFeedbackItem(id) {
+    await deleteDoc(doc(this.db, "feedback", id));
   }
 }

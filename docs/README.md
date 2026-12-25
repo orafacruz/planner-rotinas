@@ -19,3 +19,7 @@ Versão web gratuita do **Planner** sincronizada em tempo real com o app Android
    - Em **Authentication → Settings → Authorized domains**, confirme que **`orafacruz.github.io`** está listado.
 
 > **Banco compartilhado:** `ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b`. As regras do Firestore exigem **login Google verificado** e isolam cada usuário estritamente em `users/{uid}/...`.
+
+## Documentação adicional
+- [Regras de Elegibilidade, Meta Semanal, Streak e Bônus](./REGRAS_ROTINAS.md)
+- [Testes e Revisão das Rotinas](./TESTES_ROTINAS.md)

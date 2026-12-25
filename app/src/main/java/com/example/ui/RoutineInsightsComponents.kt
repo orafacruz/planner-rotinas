@@ -64,10 +64,12 @@ fun StreakPill(
     days: Int,
     isDark: Boolean = false,
     compact: Boolean = false,
+    isWeekly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val bg = if (isDark) Color(0xFF473014) else Color(0xFFFFF0D9)
     val fg = if (isDark) Color(0xFFFFBE6B) else Color(0xFFB55D00)
+    val unit = if (isWeekly) " sem" else "d"
     Surface(
         color = bg,
         shape = RoundedCornerShape(8.dp),
@@ -88,7 +90,7 @@ fun StreakPill(
                 modifier = Modifier.size(if (compact) 12.dp else 14.dp)
             )
             Text(
-                text = "${days}d",
+                text = "${days}$unit",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = if (compact) 10.sp else 11.sp
                 ),
@@ -105,10 +107,12 @@ fun BestStreakPill(
     days: Int,
     isDark: Boolean = false,
     showLabel: Boolean = false,
+    isWeekly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val bg = if (isDark) Color(0xFF282B47) else Color(0xFFEBEEFA)
     val fg = if (isDark) Color(0xFFB6C2FF) else Color(0xFF3E4AA3)
+    val unit = if (isWeekly) " sem" else "d"
     Surface(
         color = bg,
         shape = RoundedCornerShape(8.dp),
@@ -126,7 +130,7 @@ fun BestStreakPill(
                 modifier = Modifier.size(13.dp)
             )
             Text(
-                text = if (showLabel) "Recorde ${days}d" else "${days}d",
+                text = if (showLabel) "Recorde ${days}$unit" else "${days}$unit",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = fg,

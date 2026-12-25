@@ -156,17 +156,27 @@
     },
     "Feedback": {
       "title": "Feedback",
-      "description": "User-submitted feedback from Web PWA (immutable, create-only)",
+      "description": "User-submitted feedback from Web PWA with status tracking and admin management",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "userEmail": { "type": "string" },
+        "protocol": { "type": "string" },
+        "rating": { "type": "integer" },
         "topics": { "type": "array", "items": { "type": "string" } },
         "message": { "type": "string" },
         "page": { "type": "string", "enum": ["routines", "insights", "categories", "account"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "allowContact": { "type": "boolean" },
+        "deviceInfo": { "type": "string" },
+        "status": { "type": "string", "enum": ["novo", "em_analise", "concluido", "arquivado"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "userEmail", "topics", "message", "page", "createdAt"]
+      "required": [
+        "userId", "userEmail", "protocol", "rating", "topics", "message",
+        "page", "allowContact", "deviceInfo", "status", "adminNote", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
