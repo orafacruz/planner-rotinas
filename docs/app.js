@@ -84,9 +84,21 @@ const state = {
   deferredPrompt: null,
 };
 
+const FEEDBACK_TOPICS = [
+  { key: "o_que_gostei", label: "✨ O que gostei" },
+  { key: "o_que_pode_melhorar", label: "🛠️ O que pode melhorar" },
+  { key: "encontrei_erro", label: "🐞 Encontrei um erro" },
+  { key: "sugestao_recurso", label: "💡 Sugestão de recurso" },
+  { key: "visual_usabilidade", label: "🎨 Visual e usabilidade" },
+];
+
+const FEEDBACK_COOLDOWN_MS = 15000;
+let lastFeedbackSentAt = 0;
+
 // DOM references
 const authView = document.getElementById("authView");
 const appView = document.getElementById("appView");
+const subtleFooter = document.getElementById("subtleFooter");
 const bottomNav = document.getElementById("bottomNav");
 const desktopNav = document.getElementById("desktopNav");
 const syncPill = document.getElementById("syncPill");
@@ -173,6 +185,7 @@ bottomNav.addEventListener("click", (e) => {
 function showScreen(name) {
   authView.classList.toggle("hidden", name !== "auth");
   appView.classList.toggle("hidden", name !== "app");
+  subtleFooter.classList.toggle("hidden", name !== "app");
   bottomNav.classList.toggle("hidden", name !== "app");
   syncPill.classList.toggle("hidden", name !== "app");
 }
@@ -758,11 +771,13 @@ function renderAccount() {
         ou no celular (menu do navegador → "Adicionar à tela inicial").
       </p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;">
+        <button id="openFeedbackAccountBtn" class="btn btn-tonal" type="button">Enviar feedback</button>
         <button id="signOutBtn" class="btn btn-outlined" type="button">Sair da conta Google</button>
       </div>
     </div>
   `;
 
+  document.getElementById("openFeedbackAccountBtn")?.addEventListener("click", openFeedbackModal);
   document.getElementById("signOutBtn")?.addEventListener("click", async () => {
     if (state.unsub) state.unsub();
     state.unsub = null;
@@ -1053,10 +1068,114 @@ document.getElementById("googleSignInBtn").addEventListener("click", async () =>
   }
 });
 
+function openFeedbackModal() {
+  if (!state.user || !state.cloud) return;
+  const selectedTopics = new Set();
+
+  modalRoot.innerHTML = `
+    <div class="modal-card">
+      <div>
+        <h3 style="margin:0;">Enviar feedback</h3>
+        <p class="muted" style="margin-top:4px;font-size:0.84rem;">
+          Sua opinião ajuda a evoluir o Planner. Escolha um ou mais tópicos se quiser e escreva livremente.
+        </p>
+      </div>
+
+      <div class="field">
+        <label>Tópicos sugeridos (opcional)</label>
+        <div class="chips-row" style="margin-bottom:0;" id="fbTopics">
+          ${FEEDBACK_TOPICS.map((t) => `
+            <button type="button" class="chip" data-fb-topic="${t.key}">${escapeHtml(t.label)}</button>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="fbMessage">Mensagem</label>
+        <textarea
+          id="fbMessage"
+          rows="5"
+          maxlength="2000"
+          placeholder="Conte o que gostou, o que pode melhorar ou alguma ideia que sentiu falta..."
+        ></textarea>
+        <div id="fbCount" class="char-counter">0 / 2000</div>
+      </div>
+
+      <div id="fbError" class="error-box hidden"></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="fbCancelBtn" class="btn btn-outlined btn-sm" type="button">Cancelar</button>
+        <button id="fbSendBtn" class="btn btn-primary btn-sm" type="button">Enviar</button>
+      </div>
+    </div>
+  `;
+  modalRoot.classList.remove("hidden");
+
+  const msgInput = document.getElementById("fbMessage");
+  const countEl = document.getElementById("fbCount");
+  const errEl = document.getElementById("fbError");
+  const sendBtn = document.getElementById("fbSendBtn");
+
+  msgInput.addEventListener("input", () => {
+    countEl.textContent = `${msgInput.value.length} / 2000`;
+  });
+
+  modalRoot.querySelectorAll("[data-fb-topic]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-fb-topic");
+      if (selectedTopics.has(key)) {
+        selectedTopics.delete(key);
+        btn.classList.remove("active");
+      } else {
+        selectedTopics.add(key);
+        btn.classList.add("active");
+      }
+    });
+  });
+
+  document.getElementById("fbCancelBtn")?.addEventListener("click", closeModal);
+  sendBtn.addEventListener("click", async () => {
+    errEl.classList.add("hidden");
+    const elapsed = Date.now() - lastFeedbackSentAt;
+    if (elapsed < FEEDBACK_COOLDOWN_MS) {
+      const waitSec = Math.ceil((FEEDBACK_COOLDOWN_MS - elapsed) / 1000);
+      errEl.textContent = `Aguarde ${waitSec}s antes de enviar outro feedback.`;
+      errEl.classList.remove("hidden");
+      return;
+    }
+    const message = msgInput.value.trim();
+    if (message.length < 3) {
+      errEl.textContent = "Escreva um breve comentário antes de enviar.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Enviando...";
+    try {
+      await state.cloud.submitFeedback(state.user, {
+        topics: [...selectedTopics],
+        message,
+        page: state.tab,
+      });
+      lastFeedbackSentAt = Date.now();
+      closeModal();
+      showToast("Obrigado pelo feedback! 💛");
+    } catch (err) {
+      errEl.textContent = "Não foi possível enviar agora: " + (err.message || err);
+      errEl.classList.remove("hidden");
+      sendBtn.disabled = false;
+      sendBtn.textContent = "Enviar";
+    }
+  });
+}
+
+document.getElementById("footerFeedbackBtn")?.addEventListener("click", openFeedbackModal);
+
 // Initialize
 initTheme();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 bootWithConfig(DEFAULT_FIREBASE_CONFIG);
+
 

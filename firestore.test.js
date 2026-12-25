@@ -180,3 +180,46 @@ test("rejects invalid routine fields and immutable userId changes", async () => 
     })
   );
 });
+
+test("verified user can submit immutable feedback, cannot spoof or read others", async () => {
+  const alice = testEnv
+    .authenticatedContext("alice", {
+      email: "alice@gmail.com",
+      email_verified: true,
+      firebase: { sign_in_provider: "google.com" },
+    })
+    .firestore(DATABASE_ID);
+  const bob = testEnv
+    .authenticatedContext("bob", {
+      email: "bob@gmail.com",
+      email_verified: true,
+      firebase: { sign_in_provider: "google.com" },
+    })
+    .firestore(DATABASE_ID);
+
+  const fbRef = doc(alice, "feedback/fb_12345");
+  await assertSucceeds(
+    setDoc(fbRef, {
+      userId: "alice",
+      userEmail: "alice@gmail.com",
+      topics: ["o_que_gostei", "sugestao_recurso"],
+      message: "Muito prático usar no computador!",
+      page: "routines",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertFails(getDoc(doc(bob, "feedback/fb_12345")));
+  await assertFails(getDocs(collection(alice, "feedback")));
+  await assertFails(updateDoc(fbRef, { message: "Editado" }));
+  await assertFails(deleteDoc(fbRef));
+  await assertFails(
+    setDoc(doc(alice, "feedback/fb_spoof"), {
+      userId: "alice",
+      userEmail: "other@gmail.com",
+      topics: [],
+      message: "Spoof",
+      page: "routines",
+      createdAt: serverTimestamp(),
+    })
+  );
+});

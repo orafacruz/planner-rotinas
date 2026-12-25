@@ -872,6 +872,43 @@ textarea.config-input {
   font-size: 0.84rem;
 }
 
+.subtle-footer {
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 0 16px 104px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--on-muted);
+  opacity: 0.82;
+}
+
+.subtle-footer a,
+.subtle-link-btn {
+  color: inherit;
+  text-decoration: none;
+  background: none;
+  border: none;
+  padding: 4px 2px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.subtle-footer a:hover,
+.subtle-link-btn:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.char-counter {
+  font-size: 0.74rem;
+  color: var(--on-muted);
+  text-align: right;
+}
+
 @media (min-width: 760px) {
   .desktop-nav {
     display: inline-flex;
@@ -880,7 +917,10 @@ textarea.config-input {
     display: none;
   }
   .container {
-    padding: 28px 24px 48px;
+    padding: 28px 24px 24px;
+  }
+  .subtle-footer {
+    padding: 0 24px 36px;
   }
   .insights-grid {
     grid-template-columns: 1fr 1fr;

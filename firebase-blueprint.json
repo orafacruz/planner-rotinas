@@ -153,6 +153,20 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "User-submitted feedback from Web PWA (immutable, create-only)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "topics": { "type": "array", "items": { "type": "string" } },
+        "message": { "type": "string" },
+        "page": { "type": "string", "enum": ["routines", "insights", "categories", "account"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "topics", "message", "page", "createdAt"]
     }
   },
   "firestore": {
@@ -167,6 +181,10 @@
     "/users/{userId}/routine_logs/{logId}": {
       "schema": { "$ref": "#/entities/RoutineLog" },
       "description": "User-scoped daily routine counts and comments"
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Immutable Web PWA feedback submissions"
     }
   }
 }

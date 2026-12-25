@@ -132,6 +132,33 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(logId);
     }
 
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['userId', 'userEmail', 'topics', 'message', 'page', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'userEmail', 'topics', 'message', 'page', 'createdAt'])
+        && data.userId == request.auth.uid
+        && data.userEmail is string
+        && data.userEmail == request.auth.token.email
+        && data.userEmail.size() <= 160
+        && data.topics is list
+        && data.topics.size() <= 5
+        && data.topics.hasOnly(['o_que_gostei', 'o_que_pode_melhorar', 'encontrei_erro', 'sugestao_recurso', 'visual_usabilidade'])
+        && data.message is string
+        && data.message.size() >= 3
+        && data.message.size() <= 2000
+        && data.page in ['routines', 'insights', 'categories', 'account']
+        && data.createdAt is timestamp
+        && data.createdAt <= request.time;
+    }
+
+    // ---- Immutable feedback submissions (read directly in Firebase Console) ----
+    match /feedback/{feedbackId} {
+      allow create: if isSignedIn()
+        && isValidId(feedbackId)
+        && isValidFeedback(request.resource.data);
+      allow get: if isSignedIn() && isValidId(feedbackId) && resource.data.userId == request.auth.uid;
+      allow list, update, delete: if false;
+    }
+
     // ---- Default deny catch-all ----
     match /{document=**} {
       allow read, write: if false;

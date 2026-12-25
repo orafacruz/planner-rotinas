@@ -227,4 +227,32 @@ export class PlannerCloud {
       this.knownLogIds.add(id);
     }
   }
+
+  async submitFeedback(user, { topics, message, page }) {
+    const allowedTopics = new Set([
+      "o_que_gostei",
+      "o_que_pode_melhorar",
+      "encontrei_erro",
+      "sugestao_recurso",
+      "visual_usabilidade",
+    ]);
+    const allowedPages = new Set(["routines", "insights", "categories", "account"]);
+    const cleanTopics = Array.isArray(topics)
+      ? [...new Set(topics.filter((t) => allowedTopics.has(t)))].slice(0, 5)
+      : [];
+    const cleanMessage = String(message || "").trim().slice(0, 2000);
+    if (cleanMessage.length < 3) {
+      throw new Error("Escreva pelo menos 3 caracteres no seu comentário.");
+    }
+    const cleanPage = allowedPages.has(page) ? page : "routines";
+    const id = `fb_${Date.now()}_${shortIdSuffix()}`;
+    await setDoc(doc(this.db, "feedback", id), {
+      userId: user.uid,
+      userEmail: String(user.email || "").slice(0, 160),
+      topics: cleanTopics,
+      message: cleanMessage,
+      page: cleanPage,
+      createdAt: serverTimestamp(),
+    });
+  }
 }
