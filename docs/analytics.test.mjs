@@ -4,6 +4,7 @@ import {
   buildLogLookup,
   computeCategoryTodaySummary,
   computeMonthlyHeatmap,
+  computePendingEligibleToday,
   computePeriodRate,
   computeRoutineStreaks,
   computeWeeklyProgress,
@@ -169,3 +170,25 @@ test("computePeriodRate and computeMonthlyHeatmap ignore non-eligible days in de
   assert.equal(satCell.totalCount, 0);
   assert.equal(satCell.ratio, -1);
 });
+
+test("computePendingEligibleToday keeps only eligible unfulfilled routines in order", () => {
+  // 2026-10-11 is Sunday (Calendar.DAY_OF_WEEK = 1)
+  const routines = [
+    { id: "off_day", dailyGoal: 1, negative: false, eligibleDays: [2, 3, 4, 5, 6] }, // rest on Sunday
+    { id: "done_habit", dailyGoal: 2, negative: false, eligibleDays: [1, 2, 3, 4, 5, 6, 7] },
+    { id: "ok_avoid", dailyGoal: 1, negative: true, eligibleDays: [1, 2, 3, 4, 5, 6, 7] },
+    { id: "todo_first", dailyGoal: 2, negative: false, eligibleDays: [1, 7] },
+    { id: "alert_avoid", dailyGoal: 0, negative: true, eligibleDays: [1, 2, 3, 4, 5, 6, 7] },
+    { id: "todo_second", dailyGoal: 1, negative: false, eligibleDays: [1, 2, 3, 4, 5, 6, 7] },
+  ];
+  const lookup = buildLogLookup([
+    { dateStr: "2026-10-11", routineId: "done_habit", count: 2 },
+    { dateStr: "2026-10-11", routineId: "ok_avoid", count: 1 },
+    { dateStr: "2026-10-11", routineId: "todo_first", count: 1 },
+    { dateStr: "2026-10-11", routineId: "alert_avoid", count: 1 },
+  ]);
+
+  const pendingIds = computePendingEligibleToday(routines, lookup, "2026-10-11").map((r) => r.id);
+  assert.deepEqual(pendingIds, ["todo_first", "alert_avoid", "todo_second"]);
+});
+

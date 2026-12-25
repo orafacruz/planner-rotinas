@@ -3,6 +3,7 @@ import {
   computeCategoryRankings,
   computeCategoryTodaySummary,
   computeMonthlyHeatmap,
+  computePendingEligibleToday,
   computePeriodRate,
   computeRoutineStreaks,
   computeWeeklyProgress,
@@ -79,6 +80,10 @@ const state = {
   selectedCategoryId: null,
   dayMode: "today", // "today" | "yesterday"
   onlyEligibleDay: false,
+  pendingCollapsed: localStorage.getItem("planner_pending_collapsed") === "true",
+  pendingGroupMode: localStorage.getItem("planner_pending_group_mode") === "category" ? "category" : "free",
+  pendingReorderMode: false,
+  categoryReorderMode: false,
   insightsDays: 7,
   heatmapYear: new Date().getFullYear(),
   heatmapMonth: new Date().getMonth(),
@@ -286,10 +291,214 @@ function renderApp() {
   }
 }
 
+function accentClass(colorKey) {
+  const valid = COLOR_OPTIONS.some((c) => c.key === colorKey);
+  return `accent-${valid ? colorKey : "lavender"}`;
+}
+
+function accentVar(colorKey) {
+  const valid = COLOR_OPTIONS.some((c) => c.key === colorKey);
+  return `var(--${valid ? colorKey : "lavender"}-accent)`;
+}
+
+async function persistRoutineOrder(newGlobalList, toastMsg = "Ordem salva!") {
+  if (!state.user || !state.cloud) return;
+  const changed = [];
+  const updated = newGlobalList.map((r, idx) => {
+    if ((r.order ?? idx) !== idx) {
+      changed.push({ ...r, order: idx });
+    }
+    return { ...r, order: idx };
+  });
+  state.routines = updated;
+  renderApp();
+  if (!changed.length) return;
+  try {
+    await Promise.all(
+      changed.map((r) => state.cloud.upsertRoutine(state.user.uid, r, r.order))
+    );
+    showToast(toastMsg);
+  } catch (err) {
+    showToast("Erro ao salvar ordem: " + (err.message || err));
+  }
+}
+
+function applySubsetOrderToGlobal(orderedSubsetIds, toastMsg = "Ordem salva!") {
+  const idSet = new Set(orderedSubsetIds);
+  const byId = new Map(state.routines.map((r) => [r.id, r]));
+  let cursor = 0;
+  const newGlobal = state.routines.map((r) => {
+    if (!idSet.has(r.id)) return r;
+    const replacement = byId.get(orderedSubsetIds[cursor++]);
+    return replacement || r;
+  });
+  return persistRoutineOrder(newGlobal, toastMsg);
+}
+
+function moveSubsetItem(subsetIds, id, delta) {
+  const idx = subsetIds.indexOf(id);
+  const target = idx + delta;
+  if (idx < 0 || target < 0 || target >= subsetIds.length) return;
+  const next = [...subsetIds];
+  [next[idx], next[target]] = [next[target], next[idx]];
+  applySubsetOrderToGlobal(next);
+}
+
+function dropSubsetItem(subsetIds, dragId, targetId) {
+  if (!dragId || !targetId || dragId === targetId) return;
+  const from = subsetIds.indexOf(dragId);
+  const to = subsetIds.indexOf(targetId);
+  if (from < 0 || to < 0) return;
+  const next = [...subsetIds];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  applySubsetOrderToGlobal(next);
+}
+
+function sortCategoryAlphabetically(catId) {
+  const cats = getEffectiveCategories();
+  const validCatIds = new Set(cats.map((c) => c.id));
+  const fallbackId = cats[0].id;
+  const inCat = state.routines.filter((r) =>
+    (validCatIds.has(r.categoryId) ? r.categoryId : fallbackId) === catId
+  );
+  if (inCat.length <= 1) return;
+  const collator = new Intl.Collator("pt-BR", { sensitivity: "base" });
+  const habitsSorted = inCat.filter((r) => !r.negative).sort((a, b) => collator.compare(a.name, b.name));
+  const avoidsSorted = inCat.filter((r) => r.negative).sort((a, b) => collator.compare(a.name, b.name));
+  const sortedIds = [...habitsSorted, ...avoidsSorted].map((r) => r.id);
+  applySubsetOrderToGlobal(sortedIds, "Ordenado de A–Z!");
+}
+
+function bindDragReorder(containerSelector, cardAttr, getSubsetIds) {
+  let draggingId = null;
+  appView.querySelectorAll(`${containerSelector} [${cardAttr}]`).forEach((card) => {
+    card.addEventListener("dragstart", (e) => {
+      draggingId = card.getAttribute(cardAttr);
+      card.classList.add("dragging");
+      try {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", draggingId);
+      } catch {}
+    });
+    card.addEventListener("dragend", () => {
+      draggingId = null;
+      appView.querySelectorAll(".dragging, .drag-over").forEach((el) => {
+        el.classList.remove("dragging", "drag-over");
+      });
+    });
+    card.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      const targetId = card.getAttribute(cardAttr);
+      if (draggingId && draggingId !== targetId) {
+        card.classList.add("drag-over");
+      }
+    });
+    card.addEventListener("dragleave", () => {
+      card.classList.remove("drag-over");
+    });
+    card.addEventListener("drop", (e) => {
+      e.preventDefault();
+      card.classList.remove("drag-over");
+      const targetId = card.getAttribute(cardAttr);
+      const sourceId = draggingId || e.dataTransfer?.getData("text/plain");
+      if (sourceId && targetId && sourceId !== targetId) {
+        dropSubsetItem(getSubsetIds(), sourceId, targetId);
+      }
+    });
+  });
+}
+
 function renderRoutinesHome(lookup, streaks, todayStr) {
   const cats = getEffectiveCategories();
   const validCatIds = new Set(cats.map((c) => c.id));
   const fallbackId = cats[0].id;
+  const catById = new Map(cats.map((c) => [c.id, c]));
+
+  const pendingList = computePendingEligibleToday(state.routines, lookup, todayStr);
+  const pendingIds = pendingList.map((r) => r.id);
+
+  const resolveCat = (r) => catById.get(validCatIds.has(r.categoryId) ? r.categoryId : fallbackId) || cats[0];
+
+  const renderPendingCard = (r, idx, listIds, allowReorder) => {
+    const cat = resolveCat(r);
+    const count = lookup.byDateAndRoutine.get(`${todayStr}|${r.id}`) || 0;
+    const goal = r.negative ? Math.max(0, r.dailyGoal) : Math.max(1, r.dailyGoal);
+    const weekly = computeWeeklyProgress(r, lookup, todayStr);
+    const streakObj = streaks.get(r.id) || { currentStreak: 0, isWeeklyStreak: false };
+    const streakUnit = streakObj.isWeeklyStreak ? " sem" : "d";
+    const weeklyLabel = weekly.bonusDays > 0
+      ? `Sem ${weekly.daysDone}/${weekly.weeklyGoal} (+${weekly.bonusDays})`
+      : `Sem ${weekly.daysDone}/${weekly.weeklyGoal}`;
+
+    return `
+      <div class="pending-card ${r.negative ? "avoid" : ""}" draggable="${allowReorder ? "true" : "false"}" data-pending-card="${escapeHtml(r.id)}">
+        <div class="pending-accent ${accentClass(cat.colorKey)}"></div>
+        <div class="pending-body">
+          ${allowReorder ? `<span class="drag-handle" title="Arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ""}
+          <div class="routine-info">
+            <p class="routine-name">${escapeHtml(r.name)}</p>
+            <div class="badges">
+              <span class="pill ${colorClass(cat.colorKey)}">${iconFor(cat.iconKey)} ${escapeHtml(cat.name)}</span>
+              <span class="pill ${r.negative ? "avoid" : ""}">${r.negative ? `Limite ${goal}` : `Meta ${goal}`}</span>
+              <span class="pill ${weekly.bonusDays > 0 ? "bonus" : ""}">${weeklyLabel}</span>
+              ${streakObj.currentStreak > 0 ? `<span class="pill streak">🔥 ${streakObj.currentStreak}${streakUnit}</span>` : ""}
+            </div>
+          </div>
+          ${allowReorder && state.pendingReorderMode ? `
+            <div class="reorder-arrows">
+              <button class="icon-btn" type="button" data-pmove-up="${escapeHtml(r.id)}" ${idx === 0 ? "disabled" : ""} aria-label="Mover para cima">↑</button>
+              <button class="icon-btn" type="button" data-pmove-down="${escapeHtml(r.id)}" ${idx === listIds.length - 1 ? "disabled" : ""} aria-label="Mover para baixo">↓</button>
+            </div>
+          ` : `
+            <div class="stepper">
+              <button class="step-btn" type="button" data-dec="${escapeHtml(r.id)}" aria-label="Diminuir">−</button>
+              <span class="step-count">${count}</span>
+              <button class="step-btn plus" type="button" data-inc="${escapeHtml(r.id)}" aria-label="Aumentar">+</button>
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+  };
+
+  let pendingBodyHtml = "";
+  if (!state.pendingCollapsed) {
+    if (pendingList.length === 0) {
+      pendingBodyHtml = `<div class="pending-empty">✓ Tudo em dia hoje — nenhuma rotina pendente!</div>`;
+    } else if (state.pendingGroupMode === "category") {
+      pendingBodyHtml = cats
+        .map((cat) => {
+          const items = pendingList.filter((r) => resolveCat(r).id === cat.id);
+          if (!items.length) return "";
+          const ids = items.map((r) => r.id);
+          return `
+            <div class="pending-group">
+              <div class="pending-group-title">
+                <span class="pending-dot" style="background:${accentVar(cat.colorKey)}"></span>
+                <span>${iconFor(cat.iconKey)} ${escapeHtml(cat.name)} (${items.length})</span>
+              </div>
+              <div class="pending-grid">
+                ${items.map((r, i) => renderPendingCard(r, i, ids, false)).join("")}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    } else {
+      pendingBodyHtml = `
+        <div class="pending-grid" id="pendingFreeGrid">
+          ${pendingList.map((r, i) => renderPendingCard(r, i, pendingIds, true)).join("")}
+        </div>
+        ${pendingList.length > 1 ? `<p class="pending-hint">Arraste pelo ícone ⋮⋮ ou toque em <strong>Reordenar</strong> para usar setas ↑/↓ — a ordem fica salva na nuvem.</p>` : ""}
+      `;
+    }
+  }
+
+  const previewDots = pendingList
+    .slice(0, 6)
+    .map((r) => `<span class="pending-dot" style="background:${accentVar(resolveCat(r).colorKey)}"></span>`)
+    .join("");
 
   const cardsHtml = cats
     .map((cat) => {
@@ -329,17 +538,77 @@ function renderRoutinesHome(lookup, streaks, todayStr) {
         <button id="newRoutineBtn" class="btn btn-primary btn-sm" type="button">+ Nova rotina</button>
       </div>
     </div>
-    ${state.routines.length === 0 ? `
+
+    ${state.routines.length > 0 ? `
+      <section class="pending-panel ${state.pendingCollapsed ? "collapsed" : ""}">
+        <div class="pending-header">
+          <button id="pendingToggleBtn" class="pending-toggle-btn" type="button" aria-expanded="${!state.pendingCollapsed}">
+            <span>${state.pendingCollapsed ? "▸" : "▾"}</span>
+            <h3>Pendentes de hoje</h3>
+            <span class="pending-count">${pendingList.length}</span>
+            ${state.pendingCollapsed && pendingList.length > 0 ? `<span class="pending-dots">${previewDots}</span>` : ""}
+          </button>
+          ${!state.pendingCollapsed && pendingList.length > 0 ? `
+            <div class="pending-actions">
+              <div class="segmented">
+                <button type="button" data-pgroup="free" class="${state.pendingGroupMode === "free" ? "active" : ""}">Ordem livre</button>
+                <button type="button" data-pgroup="category" class="${state.pendingGroupMode === "category" ? "active" : ""}">Por categoria</button>
+              </div>
+              ${state.pendingGroupMode === "free" && pendingList.length > 1 ? `
+                <button id="pendingReorderToggleBtn" class="btn ${state.pendingReorderMode ? "btn-tonal" : "btn-outlined"} btn-sm" type="button">
+                  ${state.pendingReorderMode ? "Concluir" : "Reordenar"}
+                </button>
+              ` : ""}
+            </div>
+          ` : ""}
+        </div>
+        ${pendingBodyHtml}
+      </section>
+    ` : `
       <div class="card" style="margin-bottom:16px;">
         <p class="muted">Nenhuma rotina encontrada na nuvem ainda. Crie sua primeira rotina acima ou abra o app Android conectado nesta mesma conta Google para enviar automaticamente seus dados.</p>
       </div>
-    ` : ""}
+    `}
+
     <div class="bento-grid">${cardsHtml}</div>
   `;
 
+  document.getElementById("pendingToggleBtn")?.addEventListener("click", () => {
+    state.pendingCollapsed = !state.pendingCollapsed;
+    localStorage.setItem("planner_pending_collapsed", String(state.pendingCollapsed));
+    renderApp();
+  });
+  appView.querySelectorAll("[data-pgroup]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.pendingGroupMode = btn.getAttribute("data-pgroup");
+      if (state.pendingGroupMode !== "free") state.pendingReorderMode = false;
+      localStorage.setItem("planner_pending_group_mode", state.pendingGroupMode);
+      renderApp();
+    });
+  });
+  document.getElementById("pendingReorderToggleBtn")?.addEventListener("click", () => {
+    state.pendingReorderMode = !state.pendingReorderMode;
+    renderApp();
+  });
+  appView.querySelectorAll("[data-pmove-up]").forEach((btn) => {
+    btn.addEventListener("click", () => moveSubsetItem(pendingIds, btn.getAttribute("data-pmove-up"), -1));
+  });
+  appView.querySelectorAll("[data-pmove-down]").forEach((btn) => {
+    btn.addEventListener("click", () => moveSubsetItem(pendingIds, btn.getAttribute("data-pmove-down"), 1));
+  });
+  if (!state.pendingCollapsed && state.pendingGroupMode === "free" && pendingList.length > 1) {
+    bindDragReorder("#pendingFreeGrid", "data-pending-card", () => pendingIds);
+  }
+  appView.querySelectorAll("[data-inc]").forEach((btn) => {
+    btn.addEventListener("click", () => adjustRoutineCount(btn.getAttribute("data-inc"), todayStr, 1));
+  });
+  appView.querySelectorAll("[data-dec]").forEach((btn) => {
+    btn.addEventListener("click", () => adjustRoutineCount(btn.getAttribute("data-dec"), todayStr, -1));
+  });
   appView.querySelectorAll("[data-open-cat]").forEach((el) => {
     el.addEventListener("click", () => {
       state.selectedCategoryId = el.getAttribute("data-open-cat");
+      state.categoryReorderMode = false;
       renderApp();
     });
   });
@@ -362,9 +631,12 @@ function renderCategoryDetail(lookup, streaks, todayStr) {
     : catRoutines;
   const habits = visibleRoutines.filter((r) => !r.negative);
   const avoids = visibleRoutines.filter((r) => r.negative);
+  const habitIds = habits.map((r) => r.id);
+  const avoidIds = avoids.map((r) => r.id);
   const offCount = catRoutines.filter((r) => !isRoutineEligibleOnDate(r, activeDate)).length;
+  const allowReorder = !state.onlyEligibleDay;
 
-  const renderCard = (r) => {
+  const renderCard = (r, idx, listIds, kind) => {
     const count = lookup.byDateAndRoutine.get(`${activeDate}|${r.id}`) || 0;
     const goal = r.negative ? Math.max(0, r.dailyGoal) : Math.max(1, r.dailyGoal);
     const ok = r.negative ? count <= goal : count >= goal;
@@ -387,8 +659,9 @@ function renderCategoryDetail(lookup, streaks, todayStr) {
       : `Semana ${weekly.daysDone}/${weekly.weeklyGoal}`;
 
     return `
-      <div class="${cardCls}">
+      <div class="${cardCls}" draggable="${allowReorder && listIds.length > 1 ? "true" : "false"}" data-cat-card="${escapeHtml(r.id)}" data-cat-kind="${kind}">
         <div class="routine-row">
+          ${allowReorder && listIds.length > 1 ? `<span class="drag-handle" title="Arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ""}
           <div class="routine-info">
             <p class="routine-name">${escapeHtml(r.name)}</p>
             <div class="badges">
@@ -400,11 +673,18 @@ function renderCategoryDetail(lookup, streaks, todayStr) {
               ${streak > 0 ? `<span class="pill streak">🔥 ${streak}${streakUnit}</span>` : ""}
             </div>
           </div>
-          <div class="stepper">
-            <button class="step-btn" type="button" data-dec="${escapeHtml(r.id)}" aria-label="Diminuir">−</button>
-            <span class="step-count">${count}</span>
-            <button class="step-btn plus" type="button" data-inc="${escapeHtml(r.id)}" aria-label="Aumentar">+</button>
-          </div>
+          ${state.categoryReorderMode && allowReorder ? `
+            <div class="reorder-arrows">
+              <button class="icon-btn" type="button" data-cmove-up="${escapeHtml(r.id)}" data-cmove-kind="${kind}" ${idx === 0 ? "disabled" : ""} aria-label="Mover para cima">↑</button>
+              <button class="icon-btn" type="button" data-cmove-down="${escapeHtml(r.id)}" data-cmove-kind="${kind}" ${idx === listIds.length - 1 ? "disabled" : ""} aria-label="Mover para baixo">↓</button>
+            </div>
+          ` : `
+            <div class="stepper">
+              <button class="step-btn" type="button" data-dec="${escapeHtml(r.id)}" aria-label="Diminuir">−</button>
+              <span class="step-count">${count}</span>
+              <button class="step-btn plus" type="button" data-inc="${escapeHtml(r.id)}" aria-label="Aumentar">+</button>
+            </div>
+          `}
         </div>
         <div class="progress-track">
           <div class="progress-fill" style="width:${pct.toFixed(0)}%;background:${r.negative && !ok ? "var(--danger)" : (ok && isEligible ? "var(--success)" : "var(--primary)")};"></div>
@@ -437,21 +717,33 @@ function renderCategoryDetail(lookup, streaks, todayStr) {
           <button type="button" data-eligfilter="all" class="${!state.onlyEligibleDay ? "active" : ""}">Todas</button>
           <button type="button" data-eligfilter="only" class="${state.onlyEligibleDay ? "active" : ""}">Só do dia</button>
         </div>
+        ${catRoutines.length > 1 ? `
+          <button id="catSortAZBtn" class="btn btn-outlined btn-sm" type="button" title="Ordenar em ordem alfabética (salva na nuvem)">A–Z</button>
+          <button id="catReorderBtn" class="btn ${state.categoryReorderMode ? "btn-tonal" : "btn-outlined"} btn-sm" type="button" ${state.onlyEligibleDay ? "disabled" : ""}>
+            ${state.categoryReorderMode ? "Concluir" : "Reordenar"}
+          </button>
+        ` : ""}
         <button id="newRoutineInCatBtn" class="btn btn-primary btn-sm" type="button">+ Nova</button>
       </div>
     </div>
 
     ${catRoutines.length === 0 ? `<div class="card"><p class="muted">Nenhuma rotina nesta categoria ainda.</p></div>` : ""}
     ${catRoutines.length > 0 && visibleRoutines.length === 0 ? `<div class="card"><p class="muted">Nenhuma rotina agendada para ${dateLabel.toLowerCase()}. Toque em <strong>Todas</strong> para ver as demais ou registrar um dia bônus.</p></div>` : ""}
-    ${habits.length ? `<div class="group-title">Hábitos (${habits.length})</div><div class="routine-list routines-grid">${habits.map(renderCard).join("")}</div>` : ""}
-    ${avoids.length ? `<div class="group-title">Evitar (${avoids.length})</div><div class="routine-list routines-grid">${avoids.map(renderCard).join("")}</div>` : ""}
+    ${habits.length ? `<div class="group-title">Hábitos (${habits.length})</div><div class="routine-list routines-grid" id="catHabitsGrid">${habits.map((r, i) => renderCard(r, i, habitIds, "habit")).join("")}</div>` : ""}
+    ${avoids.length ? `<div class="group-title">Evitar (${avoids.length})</div><div class="routine-list routines-grid" id="catAvoidsGrid">${avoids.map((r, i) => renderCard(r, i, avoidIds, "avoid")).join("")}</div>` : ""}
   `;
 
   document.getElementById("backToCatsBtn")?.addEventListener("click", () => {
     state.selectedCategoryId = null;
+    state.categoryReorderMode = false;
     renderApp();
   });
   document.getElementById("newRoutineInCatBtn")?.addEventListener("click", () => openRoutineModal(null, cat.id));
+  document.getElementById("catSortAZBtn")?.addEventListener("click", () => sortCategoryAlphabetically(cat.id));
+  document.getElementById("catReorderBtn")?.addEventListener("click", () => {
+    state.categoryReorderMode = !state.categoryReorderMode;
+    renderApp();
+  });
   appView.querySelectorAll("[data-daymode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.dayMode = btn.getAttribute("data-daymode");
@@ -461,9 +753,28 @@ function renderCategoryDetail(lookup, streaks, todayStr) {
   appView.querySelectorAll("[data-eligfilter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.onlyEligibleDay = btn.getAttribute("data-eligfilter") === "only";
+      if (state.onlyEligibleDay) state.categoryReorderMode = false;
       renderApp();
     });
   });
+  appView.querySelectorAll("[data-cmove-up]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const list = btn.getAttribute("data-cmove-kind") === "avoid" ? avoidIds : habitIds;
+      moveSubsetItem(list, btn.getAttribute("data-cmove-up"), -1);
+    });
+  });
+  appView.querySelectorAll("[data-cmove-down]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const list = btn.getAttribute("data-cmove-kind") === "avoid" ? avoidIds : habitIds;
+      moveSubsetItem(list, btn.getAttribute("data-cmove-down"), 1);
+    });
+  });
+  if (allowReorder && habitIds.length > 1) {
+    bindDragReorder("#catHabitsGrid", "data-cat-card", () => habitIds);
+  }
+  if (allowReorder && avoidIds.length > 1) {
+    bindDragReorder("#catAvoidsGrid", "data-cat-card", () => avoidIds);
+  }
   appView.querySelectorAll("[data-inc]").forEach((btn) => {
     btn.addEventListener("click", () => adjustRoutineCount(btn.getAttribute("data-inc"), activeDate, 1));
   });

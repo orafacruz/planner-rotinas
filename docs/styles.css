@@ -515,6 +515,220 @@ textarea.config-input {
   line-height: 1.4;
 }
 
+/* Collapsible Home Pending Panel */
+.pending-panel {
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: 22px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pending-panel.collapsed {
+  padding: 10px 14px;
+  gap: 0;
+}
+
+.pending-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pending-toggle-btn {
+  border: none;
+  background: transparent;
+  color: var(--on-bg);
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  min-height: 36px;
+  text-align: left;
+}
+
+.pending-toggle-btn h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.pending-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.pending-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+}
+
+.pending-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pending-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.pending-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pending-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--on-muted);
+  margin: 2px 0 0;
+}
+
+.pending-card {
+  background: var(--surface-variant);
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  transition: transform 0.12s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.pending-card.avoid {
+  background: var(--avoid-bg);
+  border-color: var(--avoid-border);
+}
+
+.pending-card.dragging,
+.routine-card.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.pending-card.drag-over,
+.routine-card.drag-over {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
+.pending-accent {
+  width: 10px;
+  flex-shrink: 0;
+}
+
+.accent-mint { background: var(--mint-accent); }
+.accent-amber { background: var(--amber-accent); }
+.accent-indigo { background: var(--indigo-accent); }
+.accent-sky { background: var(--sky-accent); }
+.accent-lavender { background: var(--lavender-accent); }
+.accent-rose { background: var(--rose-accent); }
+
+.pending-body {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.drag-handle {
+  width: 28px;
+  min-height: 36px;
+  border: none;
+  background: transparent;
+  color: var(--on-muted);
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  letter-spacing: -2px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 8px;
+}
+
+.drag-handle:hover {
+  background: color-mix(in srgb, var(--on-bg) 8%, transparent);
+  color: var(--on-bg);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.reorder-arrows {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.reorder-arrows .icon-btn {
+  min-width: 34px;
+  min-height: 34px;
+  font-size: 0.9rem;
+  border-radius: 10px;
+}
+
+.pending-hint {
+  font-size: 0.74rem;
+  color: var(--on-muted);
+  margin: 0;
+}
+
+.pending-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--success);
+  font-weight: 700;
+  padding: 4px 2px;
+}
+
+@media (min-width: 760px) {
+  .pending-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+
 .stepper {
   display: inline-flex;
   align-items: center;

@@ -105,6 +105,14 @@ export function computeCategoryTodaySummary(catRoutines, lookup, todayStr = toLo
   };
 }
 
+export function computePendingEligibleToday(routines, lookup, todayStr = toLocalDateStr()) {
+  return routines.filter((r) => {
+    if (!isRoutineEligibleOnDate(r, todayStr)) return false;
+    const count = lookup.byDateAndRoutine.get(`${todayStr}|${r.id}`) || 0;
+    return !isRoutineDaySuccessful(count, r.dailyGoal, Boolean(r.negative));
+  });
+}
+
 export function computeRoutineStreaks(routines, lookup, todayStr = toLocalDateStr()) {
   const result = new Map();
   if (!routines.length) return result;

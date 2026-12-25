@@ -24,9 +24,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -107,6 +110,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.data.RoutineCategory
+import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -167,6 +171,11 @@ fun RoutinesView(
     var routineToEdit by remember { mutableStateOf<String?>(null) }
     var isEditingYesterday by rememberSaveable { mutableStateOf(false) }
     var showOnlyPending by rememberSaveable { mutableStateOf(false) }
+    var isPendingExpanded by rememberSaveable { mutableStateOf(true) }
+    var isPendingGroupedByCategory by rememberSaveable { mutableStateOf(false) }
+    var isPendingReorderMode by rememberSaveable { mutableStateOf(false) }
+    var isCategoryReorderMode by rememberSaveable { mutableStateOf(false) }
+    var showAllRoutinesExpanded by rememberSaveable { mutableStateOf(false) }
     var isMinhasRotinasExpanded by rememberSaveable { mutableStateOf(false) }
     var isCategorySummaryExpanded by rememberSaveable { mutableStateOf(true) }
 
@@ -188,6 +197,7 @@ fun RoutinesView(
         targetRoutine ?: return@LaunchedEffect
         selectedCategoryId = null
         showOnlyPending = false
+        showAllRoutinesExpanded = true
         var attempts = 0
         while ((containerCoordinates == null || targetItemCoordinates == null ||
                 containerCoordinates?.isAttached != true || targetItemCoordinates?.isAttached != true) && attempts < 20
@@ -245,6 +255,20 @@ fun RoutinesView(
         routinesByCategory.mapValues { it.value.size }
     }
 
+    val ptBrCollator = remember {
+        Collator.getInstance(Locale("pt", "BR")).apply { strength = Collator.PRIMARY }
+    }
+    val targetDayOfWeek = remember(isEditingYesterday) {
+        Calendar.getInstance().apply {
+            if (isEditingYesterday) add(Calendar.DAY_OF_YEAR, -1)
+        }.get(Calendar.DAY_OF_WEEK)
+    }
+
+    fun isEligibleOnTargetDay(routine: String): Boolean {
+        val days = routineEligibleDays[routine]
+        return days.isNullOrEmpty() || targetDayOfWeek in days
+    }
+
     fun isRoutineMet(routine: String): Boolean {
         val count = currentCounts[routine] ?: 0
         val goal = routineGoals[routine] ?: 1
@@ -267,6 +291,28 @@ fun RoutinesView(
         onReorder(merged)
     }
 
+    // Reorder multiple disjoint subsets atomically in a single persisted update
+    fun applyMultipleSubsetsReorder(vararg reorderedSubsets: List<String>) {
+        val subsetPairs = reorderedSubsets
+            .filter { it.size > 1 }
+            .map { it.toSet() to it.iterator() }
+        if (subsetPairs.isEmpty()) return
+        val merged = routines.map { item ->
+            val match = subsetPairs.firstOrNull { (set, _) -> item in set }
+            if (match != null && match.second.hasNext()) match.second.next() else item
+        }
+        onReorder(merged)
+    }
+
+    fun moveSubsetItem(subset: List<String>, index: Int, delta: Int) {
+        val target = index + delta
+        if (index !in subset.indices || target !in subset.indices) return
+        val mutable = subset.toMutableList()
+        val moved = mutable.removeAt(index)
+        mutable.add(target, moved)
+        applySubsetReorder(mutable)
+    }
+
     val selectedCategory = selectedCategoryId?.let { categoriesById[it] }
 
     AnimatedContent(
@@ -284,8 +330,8 @@ fun RoutinesView(
     ) { activeCatId ->
         if (activeCatId == null) {
             // ================= BENTO DASHBOARD =================
-            val pendingRoutines = routines.filter { !isRoutineMet(it) }
-            val unifiedList = if (showOnlyPending) pendingRoutines else routines
+            val eligibleTodayRoutines = routines.filter { isEligibleOnTargetDay(it) }
+            val pendingRoutines = eligibleTodayRoutines.filter { !isRoutineMet(it) }
 
             Column(
                 modifier = Modifier
@@ -365,8 +411,8 @@ fun RoutinesView(
                     isEditingYesterday = isEditingYesterday,
                     onSelectToday = { isEditingYesterday = false },
                     onSelectYesterday = { isEditingYesterday = true },
-                    completedCount = routines.count { isRoutineMet(it) },
-                    totalCount = routines.size
+                    completedCount = eligibleTodayRoutines.count { isRoutineMet(it) },
+                    totalCount = eligibleTodayRoutines.size
                 )
 
                 // Bento Grid section title
@@ -404,12 +450,13 @@ fun RoutinesView(
                             rowItems.forEach { category ->
                                 if (category != null) {
                                     val catRoutines = routinesByCategory[category.id].orEmpty()
-                                    val catHabits = catRoutines.filter { !(routineNegativeStatus[it] ?: false) }
-                                    val catLimits = catRoutines.filter { routineNegativeStatus[it] ?: false }
+                                    val catEligible = catRoutines.filter { isEligibleOnTargetDay(it) }
+                                    val catHabits = catEligible.filter { !(routineNegativeStatus[it] ?: false) }
+                                    val catLimits = catEligible.filter { routineNegativeStatus[it] ?: false }
                                     val habitsMet = catHabits.count { isRoutineMet(it) }
                                     val limitsAlert = catLimits.count { !isRoutineMet(it) }
-                                    val totalMet = catRoutines.count { isRoutineMet(it) }
-                                    val progress = if (catRoutines.isEmpty()) 0f else totalMet.toFloat() / catRoutines.size.toFloat()
+                                    val totalMet = catEligible.count { isRoutineMet(it) }
+                                    val progress = if (catEligible.isEmpty()) 0f else totalMet.toFloat() / catEligible.size.toFloat()
 
                                     CategoryBentoCard(
                                         category = category,
@@ -419,7 +466,7 @@ fun RoutinesView(
                                         habitsTotal = catHabits.size,
                                         limitsTotal = catLimits.size,
                                         limitsExceeded = limitsAlert,
-                                        totalRoutines = catRoutines.size,
+                                        totalRoutines = catEligible.size,
                                         onClick = { selectedCategoryId = category.id },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -442,129 +489,343 @@ fun RoutinesView(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Unified Routines section (Hábitos + Evitar inside one list with category chips)
+                // Collapsible color-coded "Pendentes de hoje" panel
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { isPendingExpanded = !isPendingExpanded }
+                                .padding(vertical = 4.dp)
+                                .testTag("pending_section_header"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPendingExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (isPendingExpanded) "Recolher pendentes" else "Expandir pendentes",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (isEditingYesterday) "Pendentes de ontem" else "Pendentes de hoje",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    color = if (pendingRoutines.isEmpty()) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = "${pendingRoutines.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (pendingRoutines.isEmpty()) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            if (!isPendingExpanded && pendingRoutines.isNotEmpty()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    pendingRoutines.take(6).forEach { r ->
+                                        val dotCat = categoriesById[routineCategoryMap[r] ?: fallbackCatId]
+                                        val dotColor = if (dotCat != null) {
+                                            RoutineCategoryStyle.colorsFor(dotCat.colorKey, isDarkMode).accent
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = isPendingExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (pendingRoutines.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (isEditingYesterday) {
+                                                "Tudo em dia ontem ✓"
+                                            } else {
+                                                "Tudo em dia hoje ✓"
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FilterChip(
+                                            selected = !isPendingGroupedByCategory,
+                                            onClick = { isPendingGroupedByCategory = false },
+                                            label = { Text("Ordem livre", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                            modifier = Modifier.testTag("pending_mode_free_chip")
+                                        )
+                                        FilterChip(
+                                            selected = isPendingGroupedByCategory,
+                                            onClick = {
+                                                isPendingGroupedByCategory = true
+                                                isPendingReorderMode = false
+                                            },
+                                            label = { Text("Por categoria", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                            modifier = Modifier.testTag("pending_mode_category_chip")
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        if (!isPendingGroupedByCategory && pendingRoutines.size > 1) {
+                                            FilterChip(
+                                                selected = isPendingReorderMode,
+                                                onClick = { isPendingReorderMode = !isPendingReorderMode },
+                                                label = {
+                                                    Text(
+                                                        text = if (isPendingReorderMode) "Concluir" else "Reordenar",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("pending_reorder_chip")
+                                            )
+                                        }
+                                    }
+
+                                    if (!isPendingGroupedByCategory) {
+                                        if (isPendingReorderMode) {
+                                            Text(
+                                                text = "Use as setas ou arraste pela alça para salvar a ordem na nuvem.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        ReorderableRoutinesList(
+                                            routines = pendingRoutines,
+                                            onReorder = { reordered -> applySubsetReorder(reordered) }
+                                        ) { routine, dragHandleModifier ->
+                                            val idx = pendingRoutines.indexOf(routine)
+                                            val cat = categoriesById[routineCategoryMap[routine] ?: fallbackCatId]
+                                            RoutineCardItem(
+                                                routine = routine,
+                                                count = currentCounts[routine] ?: 0,
+                                                goal = routineGoals[routine] ?: 1,
+                                                weeklyGoal = routineWeeklyGoals[routine] ?: 7,
+                                                weeklyDaysDone = weeklyRoutineDaysCompleted[routine] ?: 0,
+                                                isNegative = routineNegativeStatus[routine] ?: false,
+                                                category = cat,
+                                                isDark = isDarkMode,
+                                                showCategoryChip = true,
+                                                showAccentBar = true,
+                                                currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                                                isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
+                                                showDragHandle = true,
+                                                dragHandleModifier = dragHandleModifier,
+                                                showReorderArrows = isPendingReorderMode,
+                                                onMoveUp = if (idx > 0) ({ moveSubsetItem(pendingRoutines, idx, -1) }) else null,
+                                                onMoveDown = if (idx in 0 until pendingRoutines.lastIndex) ({ moveSubsetItem(pendingRoutines, idx, 1) }) else null,
+                                                hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
+                                                onCommentClick = { routineToComment = routine },
+                                                onEditClick = { routineToEdit = routine },
+                                                onIncrement = currentIncrement,
+                                                onDecrement = currentDecrement
+                                            )
+                                        }
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            routineCategories.forEach { cat ->
+                                                val groupItems = pendingRoutines.filter {
+                                                    (routineCategoryMap[it]?.takeIf { id -> id in categoriesById } ?: fallbackCatId) == cat.id
+                                                }
+                                                if (groupItems.isNotEmpty()) {
+                                                    val catStyle = RoutineCategoryStyle.colorsFor(cat.colorKey, isDarkMode)
+                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(10.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(catStyle.accent)
+                                                            )
+                                                            Text(
+                                                                text = cat.name,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = catStyle.accent
+                                                            )
+                                                            Text(
+                                                                text = "(${groupItems.size})",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        groupItems.forEach { routine ->
+                                                            key(routine) {
+                                                                RoutineCardItem(
+                                                                    routine = routine,
+                                                                    count = currentCounts[routine] ?: 0,
+                                                                    goal = routineGoals[routine] ?: 1,
+                                                                    weeklyGoal = routineWeeklyGoals[routine] ?: 7,
+                                                                    weeklyDaysDone = weeklyRoutineDaysCompleted[routine] ?: 0,
+                                                                    isNegative = routineNegativeStatus[routine] ?: false,
+                                                                    category = cat,
+                                                                    isDark = isDarkMode,
+                                                                    showCategoryChip = false,
+                                                                    showAccentBar = true,
+                                                                    currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                                                                    isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
+                                                                    showDragHandle = false,
+                                                                    hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
+                                                                    onCommentClick = { routineToComment = routine },
+                                                                    onEditClick = { routineToEdit = routine },
+                                                                    onIncrement = currentIncrement,
+                                                                    onDecrement = currentDecrement
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Expandable full list for fulfilled / rest-day routines
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showAllRoutinesExpanded = !showAllRoutinesExpanded }
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                        .testTag("all_routines_section_header")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Icon(
+                            imageVector = if (showAllRoutinesExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (showAllRoutinesExpanded) "Recolher todas as rotinas" else "Expandir todas as rotinas",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
-                            text = if (isEditingYesterday) "Rotinas de ontem" else "Rotinas de hoje",
+                            text = "Todas as rotinas (${routines.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        if (pendingRoutines.isNotEmpty()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = "${pendingRoutines.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
-                    FilterChip(
-                        selected = showOnlyPending,
-                        onClick = { showOnlyPending = !showOnlyPending },
-                        label = {
-                            Text(
-                                text = if (showOnlyPending) "Só pendentes" else "Ver todas",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        modifier = Modifier.testTag("pending_filter_chip")
+                    Text(
+                        text = if (showAllRoutinesExpanded) "Ocultar" else "Ver",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                if (unifiedList.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (showOnlyPending) {
-                                "Tudo cumprido por aqui! Nenhuma rotina pendente."
-                            } else {
-                                "Nenhuma rotina cadastrada ainda. Toque no + para começar."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                } else if (!showOnlyPending) {
-                    ReorderableRoutinesList(
-                        routines = unifiedList,
-                        onReorder = { onReorder(it) }
-                    ) { routine, dragHandleModifier ->
-                        val cat = categoriesById[routineCategoryMap[routine] ?: fallbackCatId]
-                        val cardModifier = if (routine == targetRoutine) {
-                            Modifier.onGloballyPositioned { targetItemCoordinates = it }
-                        } else {
-                            Modifier
+                AnimatedVisibility(
+                    visible = showAllRoutinesExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    if (routines.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Nenhuma rotina cadastrada ainda. Toque no + para começar.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
                         }
-                        RoutineCardItem(
-                            routine = routine,
-                            count = currentCounts[routine] ?: 0,
-                            goal = routineGoals[routine] ?: 1,
-                            weeklyGoal = routineWeeklyGoals[routine] ?: 7,
-                            weeklyDaysDone = weeklyRoutineDaysCompleted[routine] ?: 0,
-                            isNegative = routineNegativeStatus[routine] ?: false,
-                            category = cat,
-                            isDark = isDarkMode,
-                            showCategoryChip = true,
-                            currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
-                            isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
-                            dragHandleModifier = dragHandleModifier,
-                            cardModifier = cardModifier,
-                            hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
-                            onCommentClick = { routineToComment = routine },
-                            onEditClick = { routineToEdit = routine },
-                            onIncrement = currentIncrement,
-                            onDecrement = currentDecrement
-                        )
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        unifiedList.forEach { routine ->
-                            key(routine) {
-                                val cat = categoriesById[routineCategoryMap[routine] ?: fallbackCatId]
-                                RoutineCardItem(
-                                    routine = routine,
-                                    count = currentCounts[routine] ?: 0,
-                                    goal = routineGoals[routine] ?: 1,
-                                    weeklyGoal = routineWeeklyGoals[routine] ?: 7,
-                                    weeklyDaysDone = weeklyRoutineDaysCompleted[routine] ?: 0,
-                                    isNegative = routineNegativeStatus[routine] ?: false,
-                                    category = cat,
-                                    isDark = isDarkMode,
-                                    showCategoryChip = true,
-                                    currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
-                                    isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
-                                    showDragHandle = false,
-                                    hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
-                                    onCommentClick = { routineToComment = routine },
-                                    onEditClick = { routineToEdit = routine },
-                                    onIncrement = currentIncrement,
-                                    onDecrement = currentDecrement
-                                )
+                    } else {
+                        ReorderableRoutinesList(
+                            routines = routines,
+                            onReorder = { onReorder(it) }
+                        ) { routine, dragHandleModifier ->
+                            val cat = categoriesById[routineCategoryMap[routine] ?: fallbackCatId]
+                            val cardModifier = if (routine == targetRoutine) {
+                                Modifier.onGloballyPositioned { targetItemCoordinates = it }
+                            } else {
+                                Modifier
                             }
+                            RoutineCardItem(
+                                routine = routine,
+                                count = currentCounts[routine] ?: 0,
+                                goal = routineGoals[routine] ?: 1,
+                                weeklyGoal = routineWeeklyGoals[routine] ?: 7,
+                                weeklyDaysDone = weeklyRoutineDaysCompleted[routine] ?: 0,
+                                isNegative = routineNegativeStatus[routine] ?: false,
+                                category = cat,
+                                isDark = isDarkMode,
+                                showCategoryChip = true,
+                                showAccentBar = true,
+                                isRestDay = !isEligibleOnTargetDay(routine),
+                                currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
+                                isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
+                                dragHandleModifier = dragHandleModifier,
+                                cardModifier = cardModifier,
+                                hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
+                                onCommentClick = { routineToComment = routine },
+                                onEditClick = { routineToEdit = routine },
+                                onIncrement = currentIncrement,
+                                onDecrement = currentDecrement
+                            )
                         }
                     }
                 }
@@ -771,6 +1032,44 @@ fun RoutinesView(
                         }
                     }
 
+                    if (catHabits.size > 1 || catLimits.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val sortedHabits = catHabits.sortedWith(ptBrCollator)
+                                    val sortedLimits = catLimits.sortedWith(ptBrCollator)
+                                    applyMultipleSubsetsReorder(sortedHabits, sortedLimits)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.SortByAlpha,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("A–Z", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                modifier = Modifier.testTag("category_sort_az_button")
+                            )
+                            FilterChip(
+                                selected = isCategoryReorderMode,
+                                onClick = { isCategoryReorderMode = !isCategoryReorderMode },
+                                label = {
+                                    Text(
+                                        text = if (isCategoryReorderMode) "Concluir" else "Reordenar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("category_reorder_toggle_button")
+                            )
+                        }
+                    }
+
                     // Internal Subsection 1: HÁBITOS (CULTIVAR)
                     Text(
                         text = "HÁBITOS (CULTIVAR)",
@@ -796,6 +1095,7 @@ fun RoutinesView(
                             routines = catHabits,
                             onReorder = { reordered -> applySubsetReorder(reordered) }
                         ) { routine, dragHandleModifier ->
+                            val idx = catHabits.indexOf(routine)
                             RoutineCardItem(
                                 routine = routine,
                                 count = currentCounts[routine] ?: 0,
@@ -806,9 +1106,13 @@ fun RoutinesView(
                                 category = category,
                                 isDark = isDarkMode,
                                 showCategoryChip = false,
+                                isRestDay = !isEligibleOnTargetDay(routine),
                                 currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
                                 isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
                                 dragHandleModifier = dragHandleModifier,
+                                showReorderArrows = isCategoryReorderMode && catHabits.size > 1,
+                                onMoveUp = if (idx > 0) ({ moveSubsetItem(catHabits, idx, -1) }) else null,
+                                onMoveDown = if (idx in 0 until catHabits.lastIndex) ({ moveSubsetItem(catHabits, idx, 1) }) else null,
                                 hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                 onCommentClick = { routineToComment = routine },
                                 onEditClick = { routineToEdit = routine },
@@ -866,6 +1170,7 @@ fun RoutinesView(
                             routines = catLimits,
                             onReorder = { reordered -> applySubsetReorder(reordered) }
                         ) { routine, dragHandleModifier ->
+                            val idx = catLimits.indexOf(routine)
                             RoutineCardItem(
                                 routine = routine,
                                 count = currentCounts[routine] ?: 0,
@@ -876,9 +1181,13 @@ fun RoutinesView(
                                 category = category,
                                 isDark = isDarkMode,
                                 showCategoryChip = false,
+                                isRestDay = !isEligibleOnTargetDay(routine),
                                 currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
                                 isWeeklyStreak = routineStreaks[routine]?.isWeeklyStreak ?: false,
                                 dragHandleModifier = dragHandleModifier,
+                                showReorderArrows = isCategoryReorderMode && catLimits.size > 1,
+                                onMoveUp = if (idx > 0) ({ moveSubsetItem(catLimits, idx, -1) }) else null,
+                                onMoveDown = if (idx in 0 until catLimits.lastIndex) ({ moveSubsetItem(catLimits, idx, 1) }) else null,
                                 hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                 onCommentClick = { routineToComment = routine },
                                 onEditClick = { routineToEdit = routine },
@@ -1349,10 +1658,15 @@ fun RoutineCardItem(
     category: RoutineCategory? = null,
     isDark: Boolean = false,
     showCategoryChip: Boolean = false,
+    showAccentBar: Boolean = false,
+    isRestDay: Boolean = false,
     currentStreak: Int = 0,
     isWeeklyStreak: Boolean = false,
     showDragHandle: Boolean = true,
     dragHandleModifier: Modifier = Modifier,
+    showReorderArrows: Boolean = false,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
     cardModifier: Modifier = Modifier,
     hasComment: Boolean = false,
     onCommentClick: () -> Unit = {},
@@ -1404,16 +1718,34 @@ fun RoutineCardItem(
                 if (onEditClick != null) mod.clickable { onEditClick() } else mod
             }
     ) {
-        Column(
+        val accentBarColor = when {
+            isAlert -> MaterialTheme.colorScheme.error
+            category != null -> RoutineCategoryStyle.colorsFor(category.colorKey, isDark).accent
+            else -> MaterialTheme.colorScheme.primary
+        }
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            if (showAccentBar) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .fillMaxHeight()
+                        .background(accentBarColor)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 if (showDragHandle) {
                     Box(
                         modifier = Modifier
@@ -1464,8 +1796,8 @@ fun RoutineCardItem(
                         }
                     }
 
-                    // Chips row (Category chip + Evitar badge)
-                    if ((showCategoryChip && category != null) || isNegative) {
+                    // Chips row (Category chip + Evitar + Folga badge)
+                    if ((showCategoryChip && category != null) || isNegative || isRestDay) {
                         Spacer(modifier = Modifier.height(3.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1503,20 +1835,62 @@ fun RoutineCardItem(
                                     )
                                 }
                             }
+                            if (isRestDay) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isNegative) "Folga" else "Descanso",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                // Compact comment icon
-                IconButton(onClick = onCommentClick) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Anotação de $routine",
-                        tint = onContainerColor.copy(alpha = if (hasComment) 1f else 0.45f),
-                        modifier = Modifier.size(16.dp)
-                    )
+                if (showReorderArrows) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onMoveUp?.invoke() },
+                            enabled = onMoveUp != null,
+                            modifier = Modifier.testTag("move_up_$routine")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Mover $routine para cima",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveDown?.invoke() },
+                            enabled = onMoveDown != null,
+                            modifier = Modifier.testTag("move_down_$routine")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Mover $routine para baixo",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else {
+                    // Compact comment icon
+                    IconButton(onClick = onCommentClick) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Anotação de $routine",
+                            tint = onContainerColor.copy(alpha = if (hasComment) 1f else 0.45f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
@@ -1612,6 +1986,7 @@ fun RoutineCardItem(
                     }
                 }
             }
+        }
         }
     }
 }
