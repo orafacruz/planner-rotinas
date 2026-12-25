@@ -1,4 +1,4 @@
-const CACHE_NAME = "planner-web-shell-v4";
+const CACHE_NAME = "planner-web-shell-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -40,18 +40,16 @@ self.addEventListener("fetch", (event) => {
   // Never cache Firebase Auth / Firestore / CDN requests
   if (url.origin !== self.location.origin) return;
 
+  // Network-first so GitHub Pages updates appear immediately, falling back to cache offline
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });

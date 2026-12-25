@@ -187,6 +187,7 @@ function showScreen(name) {
   appView.classList.toggle("hidden", name !== "app");
   subtleFooter.classList.toggle("hidden", name !== "app");
   bottomNav.classList.toggle("hidden", name !== "app");
+  desktopNav.classList.toggle("hidden", name !== "app");
   syncPill.classList.toggle("hidden", name !== "app");
 }
 
@@ -771,8 +772,14 @@ function renderAccount() {
         ou no celular (menu do navegador → "Adicionar à tela inicial").
       </p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;">
-        <button id="openFeedbackAccountBtn" class="btn btn-tonal" type="button">Enviar feedback</button>
         <button id="signOutBtn" class="btn btn-outlined" type="button">Sair da conta Google</button>
+      </div>
+      <div style="border-top:1px solid var(--outline);padding-top:12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:0.8rem;color:var(--on-muted);">
+        <button id="openFeedbackAccountBtn" class="subtle-link-btn" type="button">Enviar feedback</button>
+        <span>·</span>
+        <a href="./privacidade.html" style="color:inherit;text-decoration:none;">Política de Privacidade</a>
+        <span>·</span>
+        <a href="./termos.html" style="color:inherit;text-decoration:none;">Termos de Uso</a>
       </div>
     </div>
   `;
