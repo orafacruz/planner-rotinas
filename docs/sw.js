@@ -1,4 +1,4 @@
-const CACHE_NAME = "planner-web-shell-v2";
+const CACHE_NAME = "planner-web-shell-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -7,6 +7,8 @@ const SHELL_ASSETS = [
   "./analytics.js",
   "./firebase-config.js",
   "./firebase-sync.js",
+  "./privacidade.html",
+  "./termos.html",
   "./manifest.json",
   "./icon.svg"
 ];
