@@ -8,11 +8,9 @@ import {
   getYesterdayDateStr,
   toLocalDateStr,
 } from "./analytics.js";
+import { DEFAULT_FIREBASE_CONFIG } from "./firebase-config.js";
 import {
   PlannerCloud,
-  clearSavedFirebaseConfig,
-  loadSavedFirebaseConfig,
-  parseAndSaveFirebaseConfig,
   shortIdSuffix,
   slugifyId,
 } from "./firebase-sync.js";
@@ -87,7 +85,6 @@ const state = {
 };
 
 // DOM references
-const setupView = document.getElementById("setupView");
 const authView = document.getElementById("authView");
 const appView = document.getElementById("appView");
 const bottomNav = document.getElementById("bottomNav");
@@ -174,7 +171,6 @@ bottomNav.addEventListener("click", (e) => {
 });
 
 function showScreen(name) {
-  setupView.classList.toggle("hidden", name !== "setup");
   authView.classList.toggle("hidden", name !== "auth");
   appView.classList.toggle("hidden", name !== "app");
   bottomNav.classList.toggle("hidden", name !== "app");
@@ -746,7 +742,7 @@ function renderAccount() {
     <div class="section-header">
       <div>
         <h2>Conta & Sincronização</h2>
-        <p class="muted">Acesso pessoal protegido por login Google e regras do Firestore.</p>
+        <p class="muted">Cada conta Google possui dados completamente isolados e protegidos pelas regras do Firestore.</p>
       </div>
     </div>
     <div class="card" style="display:grid;gap:14px;max-width:560px;">
@@ -763,7 +759,6 @@ function renderAccount() {
       </p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;">
         <button id="signOutBtn" class="btn btn-outlined" type="button">Sair da conta Google</button>
-        <button id="resetConfigBtn" class="btn btn-danger" type="button">Limpar firebaseConfig deste navegador</button>
       </div>
     </div>
   `;
@@ -772,14 +767,6 @@ function renderAccount() {
     if (state.unsub) state.unsub();
     state.unsub = null;
     await state.cloud.signOutUser();
-  });
-  document.getElementById("resetConfigBtn")?.addEventListener("click", () => {
-    if (!confirm("Remover o firebaseConfig salvo neste navegador?")) return;
-    if (state.unsub) state.unsub();
-    clearSavedFirebaseConfig();
-    state.cloud = null;
-    state.user = null;
-    showScreen("setup");
   });
 }
 
@@ -1052,33 +1039,18 @@ function bootWithConfig(config) {
   });
 }
 
-// Setup screen handlers
-document.getElementById("saveConfigBtn").addEventListener("click", () => {
-  const errBox = document.getElementById("setupError");
-  errBox.classList.add("hidden");
-  try {
-    const config = parseAndSaveFirebaseConfig(document.getElementById("configInput").value);
-    bootWithConfig(config);
-    showScreen("auth");
-  } catch (err) {
-    errBox.textContent = err.message;
-    errBox.classList.remove("hidden");
-  }
-});
-
 document.getElementById("googleSignInBtn").addEventListener("click", async () => {
   const errBox = document.getElementById("authError");
   errBox.classList.add("hidden");
   try {
     await state.cloud.signInGoogle();
   } catch (err) {
+    if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
+      return;
+    }
     errBox.textContent = err.message || "Falha ao entrar com Google.";
     errBox.classList.remove("hidden");
   }
-});
-
-document.getElementById("reconfigureBtn").addEventListener("click", () => {
-  showScreen("setup");
 });
 
 // Initialize
@@ -1086,9 +1058,5 @@ initTheme();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
-const savedConfig = loadSavedFirebaseConfig();
-if (savedConfig) {
-  bootWithConfig(savedConfig);
-} else {
-  showScreen("setup");
-}
+bootWithConfig(DEFAULT_FIREBASE_CONFIG);
+

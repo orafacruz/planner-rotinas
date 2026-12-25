@@ -19,68 +19,6 @@ import {
 
 // IMPORTANT: Named database shared with the Android app
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b";
-const CONFIG_STORAGE_KEY = "planner_web_firebase_config_v1";
-
-export function loadSavedFirebaseConfig() {
-  try {
-    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.apiKey && parsed.authDomain && parsed.projectId && parsed.appId) {
-      return parsed;
-    }
-  } catch {
-    // ignore malformed localStorage
-  }
-  return null;
-}
-
-export function parseAndSaveFirebaseConfig(inputText) {
-  const trimmed = String(inputText || "").trim();
-  if (!trimmed) throw new Error("Cole o objeto firebaseConfig do Firebase Console.");
-
-  let candidate = trimmed;
-  // Allow users to paste the full JS snippet (const firebaseConfig = { ... };)
-  const objStart = trimmed.indexOf("{");
-  const objEnd = trimmed.lastIndexOf("}");
-  if (objStart >= 0 && objEnd > objStart) {
-    candidate = trimmed.slice(objStart, objEnd + 1);
-  }
-  // Convert unquoted JS keys like apiKey: "..." to valid JSON
-  const normalizedJson = candidate
-    .replace(/\/\/.*$/gm, "")
-    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
-    .replace(/'/g, '"')
-    .replace(/,\s*}/g, "}");
-
-  let parsed;
-  try {
-    parsed = JSON.parse(normalizedJson);
-  } catch {
-    throw new Error("Não foi possível ler o JSON. Copie o bloco { apiKey: ..., authDomain: ..., projectId: ..., appId: ... }.");
-  }
-
-  for (const key of ["apiKey", "authDomain", "projectId", "appId"]) {
-    if (!parsed[key] || typeof parsed[key] !== "string") {
-      throw new Error(`Campo obrigatório ausente: ${key}`);
-    }
-  }
-
-  const clean = {
-    apiKey: parsed.apiKey.trim(),
-    authDomain: parsed.authDomain.trim(),
-    projectId: parsed.projectId.trim(),
-    storageBucket: typeof parsed.storageBucket === "string" ? parsed.storageBucket.trim() : undefined,
-    messagingSenderId: typeof parsed.messagingSenderId === "string" ? parsed.messagingSenderId.trim() : undefined,
-    appId: parsed.appId.trim(),
-  };
-  localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(clean));
-  return clean;
-}
-
-export function clearSavedFirebaseConfig() {
-  localStorage.removeItem(CONFIG_STORAGE_KEY);
-}
 
 export function slugifyId(input, maxLen = 40) {
   return String(input || "")

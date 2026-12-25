@@ -42,8 +42,23 @@ beforeEach(async () => {
 });
 
 function ownerDb(uid = "alice") {
-  return testEnv.authenticatedContext(uid).firestore(DATABASE_ID);
+  return testEnv
+    .authenticatedContext(uid, {
+      email_verified: true,
+      firebase: { sign_in_provider: "google.com" },
+    })
+    .firestore(DATABASE_ID);
 }
+
+test("non-Google or unverified auth providers are denied", async () => {
+  const nonGoogle = testEnv
+    .authenticatedContext("alice", {
+      email_verified: false,
+      firebase: { sign_in_provider: "anonymous" },
+    })
+    .firestore(DATABASE_ID);
+  await assertFails(getDocs(collection(nonGoogle, "users/alice/routines")));
+});
 
 test("unauthenticated users cannot read or write routine collections", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore(DATABASE_ID);

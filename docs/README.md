@@ -1,23 +1,21 @@
 # Planner Web (PWA) — GitHub Pages
 
-Esta pasta (`/docs`) publica a versão web gratuita do **Planner** sincronizada em tempo real com o app Android pelo **Firebase Firestore + Login Google** (nenhuma chave secreta fica salva neste repositório).
+Versão web gratuita do **Planner** sincronizada em tempo real com o app Android via **Firebase Firestore + Login Google**, pronta para qualquer navegador, aba anônima ou conta Google (cada usuário acessa apenas seus próprios dados).
 
-## Como ativar em 3 passos
+## Checklist de segurança e liberação pública
 
-1. **Criar o app Web no Firebase**
-   - Acesse o projeto **`gen-lang-client-0870761917`** no Firebase Console.
-   - Em **Configurações do projeto → Seus aplicativos**, clique em **`</>` (Web)**, registre o app (ex.: `planner-web`) e copie o bloco `firebaseConfig`.
-   - Em **Authentication → Sign-in method**, confira se **Google** está ativado.
-   - Em **Authentication → Settings → Authorized domains**, adicione o domínio do seu GitHub Pages: `SEU-USUARIO.github.io`.
+1. **Restringir a chave do app Web (Google Cloud Console)**
+   - Em **APIs e serviços → Credenciais** no projeto **`gen-lang-client-0870761917`**, clique na **Browser key** do Firebase.
+   - Em **Restrições de aplicativo**, selecione **Sites (referenciadores HTTP)** e adicione:
+     - `https://orafacruz.github.io/*`
+     - `https://gen-lang-client-0870761917.firebaseapp.com/*`
+   - Salve.
 
-2. **Ativar o GitHub Pages no repositório**
-   - No GitHub, abra **Settings → Pages**.
-   - Em **Build and deployment**, selecione **Deploy from a branch**.
-   - Escolha a branch `main` e a pasta **`/docs`**, depois clique em **Save**.
+2. **Liberar login para qualquer conta Google (Tela de permissão OAuth)**
+   - No Google Cloud Console, abra **APIs e serviços → Tela de permissão OAuth** (ou **Google Auth Platform → Público-alvo**).
+   - Se estiver em **Teste**, clique em **Publicar app** (Produção) ou adicione manualmente os e-mails de teste.
 
-3. **Abrir e instalar como app**
-   - Abra o link gerado (`https://SEU-USUARIO.github.io/NOME-DO-REPO/`).
-   - Cole o `firebaseConfig` na tela inicial (fica salvo só no seu navegador) e clique em **Entrar com Google** com a mesma conta usada no Android.
-   - Para usar como aplicativo, clique em **Instalar** (Chrome/Edge no notebook) ou em **Adicionar à tela inicial** no celular.
+3. **Domínio autorizado no Firebase**
+   - Em **Authentication → Settings → Authorized domains**, confirme que **`orafacruz.github.io`** está listado.
 
-> **Banco compartilhado:** tanto o app Android quanto esta versão Web usam automaticamente o mesmo banco Firestore `ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b`.
+> **Banco compartilhado:** `ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b`. As regras do Firestore exigem **login Google verificado** e isolam cada usuário estritamente em `users/{uid}/...`.

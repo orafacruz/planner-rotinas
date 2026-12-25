@@ -5,7 +5,9 @@ service cloud.firestore {
 
     // ---- Shared security helpers ----
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
@@ -50,7 +52,10 @@ service cloud.firestore {
         && data.dailyGoal is int && data.dailyGoal >= 0 && data.dailyGoal <= 999
         && data.weeklyGoal is int && data.weeklyGoal >= 1 && data.weeklyGoal <= 7
         && data.negative is bool
-        && data.eligibleDays is list && data.eligibleDays.size() >= 1 && data.eligibleDays.size() <= 7
+        && data.eligibleDays is list
+        && data.eligibleDays.size() >= 1
+        && data.eligibleDays.size() <= 7
+        && data.eligibleDays.hasOnly([1, 2, 3, 4, 5, 6, 7])
         && data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 64
         && data.order is int && data.order >= 0 && data.order <= 10000
         && data.createdAt is timestamp && data.createdAt <= request.time
@@ -112,7 +117,9 @@ service cloud.firestore {
       allow list: if isOwner(userId);
       allow create: if isOwner(userId)
         && isValidId(logId)
-        && isValidRoutineLog(request.resource.data, userId);
+        && logId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}__[a-zA-Z0-9_\\-]+$')
+        && isValidRoutineLog(request.resource.data, userId)
+        && logId.matches('^' + request.resource.data.dateStr + '__.*$');
       allow update: if isOwner(userId)
         && isValidId(logId)
         && isValidRoutineLog(request.resource.data, userId)
