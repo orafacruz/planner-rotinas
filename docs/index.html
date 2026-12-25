@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#6750A4" />
+  <title>Planner — Rotinas</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="./icon.svg" alt="Planner" />
+      <span>Planner</span>
+      <span id="syncPill" class="sync-pill hidden">
+        <span id="syncDot" class="sync-dot"></span>
+        <span id="syncText">Desconectado</span>
+      </span>
+    </div>
+
+    <nav class="desktop-nav" aria-label="Navegação principal" id="desktopNav">
+      <button data-tab="routines" class="active">Rotinas</button>
+      <button data-tab="insights">Insights</button>
+      <button data-tab="categories">Categorias</button>
+      <button data-tab="account">Conta</button>
+    </nav>
+
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button id="installBtn" class="btn btn-tonal btn-sm hidden" type="button">Instalar</button>
+      <button id="themeToggle" class="icon-btn" type="button" aria-label="Alternar tema">🌙</button>
+    </div>
+  </header>
+
+  <!-- Step 1: Firebase Web Config Setup (stored in localStorage; zero secrets in Git) -->
+  <section id="setupView" class="auth-shell hidden">
+    <div class="card auth-card">
+      <img src="./icon.svg" alt="Planner" />
+      <h1>Conectar ao seu Firebase</h1>
+      <p class="muted">
+        Cole abaixo o bloco <strong>firebaseConfig</strong> do app Web criado no projeto
+        <strong>gen-lang-client-0870761917</strong> no Firebase Console. Ele fica salvo
+        apenas neste navegador.
+      </p>
+      <textarea
+        id="configInput"
+        class="config-input"
+        placeholder='{
+  "apiKey": "...",
+  "authDomain": "gen-lang-client-0870761917.firebaseapp.com",
+  "projectId": "gen-lang-client-0870761917",
+  "appId": "..."
+}'
+      ></textarea>
+      <div id="setupError" class="error-box hidden"></div>
+      <button id="saveConfigBtn" class="btn btn-primary" type="button">Salvar e continuar</button>
+    </div>
+  </section>
+
+  <!-- Step 2: Google Sign-In Gate -->
+  <section id="authView" class="auth-shell hidden">
+    <div class="card auth-card">
+      <img src="./icon.svg" alt="Planner" />
+      <h1>Planner — Rotinas</h1>
+      <p class="muted">
+        Entre com a mesma conta Google usada no app Android para sincronizar suas
+        rotinas, categorias e insights em tempo real.
+      </p>
+      <div id="authError" class="error-box hidden"></div>
+      <button id="googleSignInBtn" class="btn btn-primary" type="button">Entrar com Google</button>
+      <button id="reconfigureBtn" class="btn btn-outlined btn-sm" type="button">Alterar configuração Firebase</button>
+    </div>
+  </section>
+
+  <!-- Step 3: Main App -->
+  <main id="appView" class="container hidden"></main>
+
+  <nav class="bottom-nav hidden" id="bottomNav" aria-label="Navegação inferior">
+    <button data-tab="routines" class="active"><span>✓</span><span>Rotinas</span></button>
+    <button data-tab="insights"><span>📊</span><span>Insights</span></button>
+    <button data-tab="categories"><span>🏷</span><span>Categorias</span></button>
+    <button data-tab="account"><span>👤</span><span>Conta</span></button>
+  </nav>
+
+  <!-- Reusable Modal Root -->
+  <div id="modalRoot" class="modal-backdrop hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

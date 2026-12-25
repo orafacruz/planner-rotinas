@@ -1,0 +1,292 @@
+import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  serverTimestamp,
+} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+
+// IMPORTANT: Named database shared with the Android app
+export const FIRESTORE_DATABASE_ID = "ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b";
+const CONFIG_STORAGE_KEY = "planner_web_firebase_config_v1";
+
+export function loadSavedFirebaseConfig() {
+  try {
+    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.apiKey && parsed.authDomain && parsed.projectId && parsed.appId) {
+      return parsed;
+    }
+  } catch {
+    // ignore malformed localStorage
+  }
+  return null;
+}
+
+export function parseAndSaveFirebaseConfig(inputText) {
+  const trimmed = String(inputText || "").trim();
+  if (!trimmed) throw new Error("Cole o objeto firebaseConfig do Firebase Console.");
+
+  let candidate = trimmed;
+  // Allow users to paste the full JS snippet (const firebaseConfig = { ... };)
+  const objStart = trimmed.indexOf("{");
+  const objEnd = trimmed.lastIndexOf("}");
+  if (objStart >= 0 && objEnd > objStart) {
+    candidate = trimmed.slice(objStart, objEnd + 1);
+  }
+  // Convert unquoted JS keys like apiKey: "..." to valid JSON
+  const normalizedJson = candidate
+    .replace(/\/\/.*$/gm, "")
+    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+    .replace(/'/g, '"')
+    .replace(/,\s*}/g, "}");
+
+  let parsed;
+  try {
+    parsed = JSON.parse(normalizedJson);
+  } catch {
+    throw new Error("Não foi possível ler o JSON. Copie o bloco { apiKey: ..., authDomain: ..., projectId: ..., appId: ... }.");
+  }
+
+  for (const key of ["apiKey", "authDomain", "projectId", "appId"]) {
+    if (!parsed[key] || typeof parsed[key] !== "string") {
+      throw new Error(`Campo obrigatório ausente: ${key}`);
+    }
+  }
+
+  const clean = {
+    apiKey: parsed.apiKey.trim(),
+    authDomain: parsed.authDomain.trim(),
+    projectId: parsed.projectId.trim(),
+    storageBucket: typeof parsed.storageBucket === "string" ? parsed.storageBucket.trim() : undefined,
+    messagingSenderId: typeof parsed.messagingSenderId === "string" ? parsed.messagingSenderId.trim() : undefined,
+    appId: parsed.appId.trim(),
+  };
+  localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function clearSavedFirebaseConfig() {
+  localStorage.removeItem(CONFIG_STORAGE_KEY);
+}
+
+export function slugifyId(input, maxLen = 40) {
+  return String(input || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, maxLen)
+    .replace(/^_+|_+$/g, "") || "item";
+}
+
+export function shortIdSuffix() {
+  return Math.random().toString(36).slice(2, 8);
+}
+
+export function logDocId(dateStr, routineId) {
+  const cleanDate = String(dateStr).replace(/[^0-9-]/g, "");
+  const cleanRoutine = String(routineId).replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${cleanDate}__${cleanRoutine}`.slice(0, 128);
+}
+
+export class PlannerCloud {
+  constructor(firebaseConfig) {
+    this.app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+    this.auth = getAuth(this.app);
+    this.db = getFirestore(this.app, FIRESTORE_DATABASE_ID);
+    this.knownCategoryIds = new Set();
+    this.knownRoutineIds = new Set();
+    this.knownLogIds = new Set();
+  }
+
+  listenAuth(callback) {
+    return onAuthStateChanged(this.auth, callback);
+  }
+
+  async signInGoogle() {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    return signInWithPopup(this.auth, provider);
+  }
+
+  async signOutUser() {
+    this.knownCategoryIds.clear();
+    this.knownRoutineIds.clear();
+    this.knownLogIds.clear();
+    return signOut(this.auth);
+  }
+
+  subscribeAll(uid, { onCategories, onRoutines, onLogs, onError }) {
+    const unsubs = [];
+
+    unsubs.push(
+      onSnapshot(
+        collection(this.db, "users", uid, "routine_categories"),
+        { includeMetadataChanges: true },
+        (snap) => {
+          const items = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          this.knownCategoryIds = new Set(items.map((i) => i.id));
+          onCategories(items, snap.metadata.fromCache);
+        },
+        (err) => onError(err, "categorias")
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(this.db, "users", uid, "routines"),
+        { includeMetadataChanges: true },
+        (snap) => {
+          const items = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          this.knownRoutineIds = new Set(items.map((i) => i.id));
+          onRoutines(items, snap.metadata.fromCache);
+        },
+        (err) => onError(err, "rotinas")
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(this.db, "users", uid, "routine_logs"),
+        { includeMetadataChanges: true },
+        (snap) => {
+          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          this.knownLogIds = new Set(items.map((i) => i.id));
+          onLogs(items, snap.metadata.fromCache);
+        },
+        (err) => onError(err, "histórico")
+      )
+    );
+
+    return () => unsubs.forEach((fn) => fn());
+  }
+
+  async upsertCategory(uid, cat, order) {
+    const ref = doc(this.db, "users", uid, "routine_categories", cat.id);
+    const cleanName = String(cat.name || "").trim().slice(0, 60) || "Categoria";
+    const allowedColors = new Set(["mint", "amber", "indigo", "sky", "lavender", "rose"]);
+    const colorKey = allowedColors.has(cat.colorKey) ? cat.colorKey : "lavender";
+    const iconKey = String(cat.iconKey || "star").trim().slice(0, 40) || "star";
+    const safeOrder = Math.max(0, Math.min(10000, Math.trunc(order ?? 0)));
+
+    if (this.knownCategoryIds.has(cat.id)) {
+      await updateDoc(ref, {
+        name: cleanName,
+        colorKey,
+        iconKey,
+        order: safeOrder,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        name: cleanName,
+        colorKey,
+        iconKey,
+        order: safeOrder,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      this.knownCategoryIds.add(cat.id);
+    }
+  }
+
+  async deleteCategory(uid, categoryId) {
+    await deleteDoc(doc(this.db, "users", uid, "routine_categories", categoryId));
+    this.knownCategoryIds.delete(categoryId);
+  }
+
+  async upsertRoutine(uid, routine, order) {
+    const ref = doc(this.db, "users", uid, "routines", routine.id);
+    const cleanName = String(routine.name || "").trim().slice(0, 120) || "Rotina";
+    const dailyGoal = Math.max(0, Math.min(999, Math.trunc(Number(routine.dailyGoal) || 0)));
+    const weeklyGoal = Math.max(1, Math.min(7, Math.trunc(Number(routine.weeklyGoal) || 7)));
+    const negative = Boolean(routine.negative);
+    const eligibleDays = Array.isArray(routine.eligibleDays)
+      ? [...new Set(routine.eligibleDays.map(Number).filter((d) => d >= 1 && d <= 7))].sort((a, b) => a - b)
+      : [1, 2, 3, 4, 5, 6, 7];
+    const finalDays = eligibleDays.length ? eligibleDays : [1, 2, 3, 4, 5, 6, 7];
+    const categoryId = String(routine.categoryId || "saude").trim().slice(0, 64) || "saude";
+    const safeOrder = Math.max(0, Math.min(10000, Math.trunc(order ?? routine.order ?? 0)));
+
+    if (this.knownRoutineIds.has(routine.id)) {
+      await updateDoc(ref, {
+        name: cleanName,
+        dailyGoal,
+        weeklyGoal,
+        negative,
+        eligibleDays: finalDays,
+        categoryId,
+        order: safeOrder,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        name: cleanName,
+        dailyGoal,
+        weeklyGoal,
+        negative,
+        eligibleDays: finalDays,
+        categoryId,
+        order: safeOrder,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      this.knownRoutineIds.add(routine.id);
+    }
+  }
+
+  async deleteRoutine(uid, routineId) {
+    await deleteDoc(doc(this.db, "users", uid, "routines", routineId));
+    this.knownRoutineIds.delete(routineId);
+  }
+
+  async upsertLog(uid, dateStr, routineId, routineName, count, comment = "") {
+    const id = logDocId(dateStr, routineId);
+    const ref = doc(this.db, "users", uid, "routine_logs", id);
+    const cleanName = String(routineName || "").trim().slice(0, 120) || "Rotina";
+    const cleanCount = Math.max(0, Math.min(9999, Math.trunc(Number(count) || 0)));
+    const cleanComment = String(comment || "").slice(0, 2000);
+
+    if (this.knownLogIds.has(id)) {
+      await updateDoc(ref, {
+        routineName: cleanName,
+        count: cleanCount,
+        comment: cleanComment,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        dateStr,
+        routineId,
+        routineName: cleanName,
+        count: cleanCount,
+        comment: cleanComment,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      this.knownLogIds.add(id);
+    }
+  }
+}

@@ -9,13 +9,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import com.example.data.AppDatabase
+import com.example.data.RoutineSyncRepository
 import com.example.data.TaskRepository
+import com.example.ui.AuthResult
+import com.example.ui.GoogleAuthHelper
 import com.example.ui.PlannerScreen
 import com.example.ui.PlannerViewModel
 import com.example.ui.PlannerViewModelFactory
 import com.example.ui.theme.PlannerTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
     private var viewModelInstance: PlannerViewModel? = null
@@ -24,19 +30,32 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         
         val database = AppDatabase.getDatabase(this)
-        val repository = TaskRepository(database.taskDao(), database.categoryDao())
+        val repository = TaskRepository(database.taskDao(), database.categoryDao(), database.routineHistoryDao())
         val prefs = com.example.data.PreferencesManager(this)
+        val syncRepository = RoutineSyncRepository(this)
 
         enableEdgeToEdge()
         setContent {
             val viewModel: PlannerViewModel = viewModel(
-                factory = PlannerViewModelFactory(repository, prefs)
+                factory = PlannerViewModelFactory(repository, prefs, syncRepository)
             )
             viewModelInstance = viewModel
             val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
             
-            androidx.compose.runtime.LaunchedEffect(intent) {
+            LaunchedEffect(intent) {
                 handleIntent(intent, viewModel)
+            }
+
+            LaunchedEffect(Unit) {
+                val existingUser = Firebase.auth.currentUser
+                if (existingUser != null) {
+                    viewModel.attachCloudUser(existingUser.uid, existingUser.email.orEmpty())
+                } else {
+                    val autoResult = GoogleAuthHelper.attemptAutoSignIn(this@MainActivity)
+                    if (autoResult is AuthResult.Success) {
+                        viewModel.attachCloudUser(autoResult.uid, autoResult.email)
+                    }
+                }
             }
 
             PlannerTheme(darkTheme = isDarkMode) {

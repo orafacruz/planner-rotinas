@@ -126,6 +126,7 @@ fun RoutinesView(
     routineHistoryMap: Map<String, Int>,
     routineCategories: List<RoutineCategory> = RoutineCategory.defaultCategories(),
     routineCategoryMap: Map<String, String> = emptyMap(),
+    routineStreaks: Map<String, RoutineStreakStats> = emptyMap(),
     isSoundEnabled: Boolean,
     isDarkMode: Boolean = false,
     targetRoutine: String?,
@@ -528,6 +529,7 @@ fun RoutinesView(
                             category = cat,
                             isDark = isDarkMode,
                             showCategoryChip = true,
+                            currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
                             dragHandleModifier = dragHandleModifier,
                             cardModifier = cardModifier,
                             hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
@@ -552,6 +554,7 @@ fun RoutinesView(
                                     category = cat,
                                     isDark = isDarkMode,
                                     showCategoryChip = true,
+                                    currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
                                     showDragHandle = false,
                                     hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                     onCommentClick = { routineToComment = routine },
@@ -801,6 +804,7 @@ fun RoutinesView(
                                 category = category,
                                 isDark = isDarkMode,
                                 showCategoryChip = false,
+                                currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
                                 dragHandleModifier = dragHandleModifier,
                                 hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                 onCommentClick = { routineToComment = routine },
@@ -869,6 +873,7 @@ fun RoutinesView(
                                 category = category,
                                 isDark = isDarkMode,
                                 showCategoryChip = false,
+                                currentStreak = routineStreaks[routine]?.currentStreak ?: 0,
                                 dragHandleModifier = dragHandleModifier,
                                 hasComment = routineComments["$targetDateStr|$routine"]?.isNotBlank() == true,
                                 onCommentClick = { routineToComment = routine },
@@ -1340,6 +1345,7 @@ fun RoutineCardItem(
     category: RoutineCategory? = null,
     isDark: Boolean = false,
     showCategoryChip: Boolean = false,
+    currentStreak: Int = 0,
     showDragHandle: Boolean = true,
     dragHandleModifier: Modifier = Modifier,
     cardModifier: Modifier = Modifier,
@@ -1434,6 +1440,9 @@ fun RoutineCardItem(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (currentStreak >= 2) {
+                            StreakPill(days = currentStreak, isDark = isDark, compact = true)
+                        }
                         if (isWeeklyMet) {
                             Surface(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),

@@ -26,7 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Logout
 
 @Composable
 fun SettingsDialog(
@@ -37,6 +41,11 @@ fun SettingsDialog(
     isSyncing: Boolean = false,
     syncMessage: String? = null,
     isSyncError: Boolean = false,
+    cloudUserEmail: String? = null,
+    cloudSyncStatus: String? = null,
+    isCloudAuthBusy: Boolean = false,
+    onCloudSignIn: () -> Unit = {},
+    onCloudSignOut: () -> Unit = {},
     onExportCsv: () -> Unit,
     onSaveLocalCsv: () -> String,
     onImportData: () -> Unit,
@@ -146,6 +155,118 @@ fun SettingsDialog(
                     .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // --- Seção: Sincronização Web em Tempo Real (Firestore) ---
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (cloudUserEmail != null) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        }
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (cloudUserEmail != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (cloudUserEmail != null) Icons.Default.CloudDone else Icons.Default.CloudQueue,
+                                        contentDescription = null,
+                                        tint = if (cloudUserEmail != null) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sincronização Web",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (cloudUserEmail != null) {
+                                        cloudSyncStatus ?: "Conectado em tempo real"
+                                    } else {
+                                        "Entre com Google para sincronizar com o computador"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (cloudUserEmail != null) {
+                            Text(
+                                text = cloudUserEmail,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            OutlinedButton(
+                                onClick = onCloudSignOut,
+                                enabled = !isCloudAuthBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("cloud_sign_out_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Logout,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Desconectar conta Google")
+                            }
+                        } else {
+                            Button(
+                                onClick = onCloudSignIn,
+                                enabled = !isCloudAuthBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("cloud_sign_in_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                if (isCloudAuthBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Conectando...")
+                                } else {
+                                    Text("Entrar com Google", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
                 // --- Seção: Notificações ---
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(

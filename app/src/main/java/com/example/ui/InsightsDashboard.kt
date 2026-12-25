@@ -15,10 +15,15 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.Task
 import java.util.Calendar
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.RoutineCategory
 import com.patrykandpatrick.vico.compose.axis.horizontal.rememberBottomAxis
 import com.patrykandpatrick.vico.compose.axis.vertical.rememberStartAxis
 import com.patrykandpatrick.vico.compose.chart.Chart
@@ -28,12 +33,13 @@ import com.patrykandpatrick.vico.compose.m3.style.m3ChartStyle
 import com.patrykandpatrick.vico.compose.style.ProvideChartStyle
 import com.patrykandpatrick.vico.core.entry.entryModelOf
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InsightsDashboard(allTasks: List<Task>, viewModel: PlannerViewModel, categories: List<String>) {
     var selectedTabIndex by remember { mutableStateOf(0) }
-    
+
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(
+        SecondaryTabRow(
             selectedTabIndex = selectedTabIndex,
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.primary
@@ -41,20 +47,22 @@ fun InsightsDashboard(allTasks: List<Task>, viewModel: PlannerViewModel, categor
             Tab(
                 selected = selectedTabIndex == 0,
                 onClick = { selectedTabIndex = 0 },
-                text = { Text("Tarefas") }
+                text = { Text("Rotinas", fontWeight = if (selectedTabIndex == 0) FontWeight.Bold else FontWeight.Medium) },
+                modifier = Modifier.testTag("insights_subtab_rotinas")
             )
             Tab(
                 selected = selectedTabIndex == 1,
                 onClick = { selectedTabIndex = 1 },
-                text = { Text("Rotinas") }
+                text = { Text("Tarefas", fontWeight = if (selectedTabIndex == 1) FontWeight.Bold else FontWeight.Medium) },
+                modifier = Modifier.testTag("insights_subtab_tarefas")
             )
         }
-        
+
         Box(modifier = Modifier.weight(1f)) {
             if (selectedTabIndex == 0) {
-                TasksInsights(allTasks, viewModel, categories)
-            } else {
                 RoutinesInsights(viewModel)
+            } else {
+                TasksInsights(allTasks, viewModel, categories)
             }
         }
     }
@@ -175,7 +183,7 @@ fun TasksInsights(allTasks: List<Task>, viewModel: PlannerViewModel, categories:
                     modifier = Modifier.weight(1f),
                     title = "Taxa Ponderada",
                     value = "${(weightedCompletionRate * 100).toInt()}%",
-                    icon = { Icon(Icons.Default.List, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
                 )
                 InsightCard(
                     modifier = Modifier.weight(1f),
@@ -290,7 +298,7 @@ fun TasksInsights(allTasks: List<Task>, viewModel: PlannerViewModel, categories:
                 TaskCard(
                     task = task,
                     viewModel = viewModel,
-                    modifier = Modifier.animateItemPlacement(),
+                    modifier = Modifier.animateItem(),
                     categories = categories
                 )
             }
@@ -310,19 +318,45 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
     val routineEligibleDays by viewModel.routineEligibleDays.collectAsStateWithLifecycle()
     val routineHistory by viewModel.routineHistory.collectAsStateWithLifecycle()
     val routineComments by viewModel.routineComments.collectAsStateWithLifecycle()
+    val routineCategories by viewModel.routineCategories.collectAsStateWithLifecycle()
+    val routineCategoryMap by viewModel.routineCategoryMap.collectAsStateWithLifecycle()
+    val routineStreaks by viewModel.routineStreaks.collectAsStateWithLifecycle()
+    val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
 
     var currentFilter by remember { mutableStateOf(TimeFilter.THIS_WEEK) }
     var expandedFilter by remember { mutableStateOf(false) }
 
-    val sdf = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()) }
+    val nowCal = remember { Calendar.getInstance() }
+    val currentYear = nowCal.get(Calendar.YEAR)
+    val currentMonth0 = nowCal.get(Calendar.MONTH)
+    var heatmapYear by remember { mutableStateOf(currentYear) }
+    var heatmapMonth0 by remember { mutableStateOf(currentMonth0) }
+    var heatmapCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedHeatmapDay by remember { mutableStateOf<HeatmapDayStatus?>(null) }
+
+    LaunchedEffect(routineCategories, heatmapCategoryId) {
+        if (heatmapCategoryId != null && routineCategories.none { it.id == heatmapCategoryId }) {
+            heatmapCategoryId = null
+        }
+    }
+
+    val sdf = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale("pt", "BR")) }
     val todayStr = remember { sdf.format(java.util.Date()) }
 
-    val evalDates = remember(currentFilter, routineHistory, todayStr) {
+    val historyIndex = remember(routineHistory) {
+        RoutineAnalytics.computeHistoryIndex(routineHistory)
+    }
+    val categoriesById = remember(routineCategories) {
+        routineCategories.associateBy { it.id }
+    }
+    val fallbackCatId = routineCategories.firstOrNull()?.id ?: RoutineCategory.ID_HEALTH
+
+    val evalDates = remember(currentFilter, historyIndex, todayStr) {
         val dates = mutableListOf<String>()
         val cal = Calendar.getInstance()
         when (currentFilter) {
             TimeFilter.ALL -> {
-                val set = routineHistory.mapNotNull { it.split("|").getOrNull(0) }.toMutableSet()
+                val set = historyIndex.allDates.toMutableSet()
                 set.add(todayStr)
                 set.filter { it <= todayStr }.sorted()
             }
@@ -368,36 +402,22 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
         }
     }
 
-    val routineStats = remember(evalDates, routines, routineCounts, routineGoals, routineNegativeStatus, routineEligibleDays, routineHistory, todayStr) {
+    val routineStats = remember(evalDates, routines, routineCounts, routineGoals, routineNegativeStatus, routineEligibleDays, historyIndex, todayStr) {
         val checkCal = Calendar.getInstance()
-        val historyCounts = HashMap<String, Int>(routineHistory.size)
-        val routineMinDates = HashMap<String, String>()
-        for (entry in routineHistory) {
-            val parts = entry.split("|")
-            if (parts.size >= 3) {
-                val date = parts[0]
-                val name = parts[1]
-                val count = parts[2].toIntOrNull() ?: 0
-                historyCounts["$date|$name"] = count
-                val currentMin = routineMinDates[name]
-                if (currentMin == null || date < currentMin) {
-                    routineMinDates[name] = date
-                }
-            }
-        }
+        val historyCounts = historyIndex.countsByDateAndRoutine
+        val routineMinDates = historyIndex.minDateByRoutine
 
         routines.associateWith { routine ->
             val goal = routineGoals[routine] ?: 1
             val isNegative = routineNegativeStatus[routine] ?: false
             val eligibleDays = routineEligibleDays[routine] ?: setOf(1, 2, 3, 4, 5, 6, 7)
-            val effectiveGoal = if (isNegative) goal else maxOf(1, goal)
             val minDate = routineMinDates[routine] ?: todayStr
 
             var successes = 0
             var totalEligibleDays = 0
 
             evalDates.forEach { dateStr ->
-                val dateObj = try { sdf.parse(dateStr) } catch (e: Exception) { null }
+                val dateObj = try { sdf.parse(dateStr) } catch (_: Exception) { null }
                 val currentDayOfWeek = if (dateObj != null) {
                     checkCal.time = dateObj
                     checkCal.get(Calendar.DAY_OF_WEEK)
@@ -410,8 +430,9 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
                     } else {
                         historyCounts["$dateStr|$routine"] ?: 0
                     }
-                    val isSuccess = if (isNegative) count <= effectiveGoal else count >= effectiveGoal
-                    if (isSuccess) successes++
+                    if (RoutineAnalytics.isRoutineDaySuccessful(count, goal, isNegative)) {
+                        successes++
+                    }
                 }
             }
             val rate = if (totalEligibleDays == 0) 0f else successes.toFloat() / totalEligibleDays.toFloat()
@@ -424,42 +445,130 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
 
     val overallCultivationRate = if (cultivationRoutines.isEmpty()) 0f else cultivationRoutines.map { routineStats[it]?.second ?: 0f }.average().toFloat()
     val overallAvoidanceRate = if (avoidanceRoutines.isEmpty()) 0f else avoidanceRoutines.map { routineStats[it]?.second ?: 0f }.average().toFloat()
+    val topBestStreak = remember(routineStreaks) {
+        routineStreaks.values.maxOfOrNull { it.bestStreak } ?: 0
+    }
+
+    val categoryRankings = remember(
+        routineCategories,
+        routines,
+        routineCategoryMap,
+        routineNegativeStatus,
+        routineStats,
+        routineStreaks
+    ) {
+        RoutineAnalytics.computeCategoryRankings(
+            categories = routineCategories,
+            routines = routines,
+            routineCategoryMap = routineCategoryMap,
+            routineNegativeStatus = routineNegativeStatus,
+            routineRates = routineStats.mapValues { it.value.second },
+            routineStreaks = routineStreaks
+        )
+    }
+
+    val heatmapRoutines = remember(routines, routineCategoryMap, heatmapCategoryId, fallbackCatId, categoriesById) {
+        if (heatmapCategoryId == null) {
+            routines
+        } else {
+            routines.filter { routine ->
+                val mapped = routineCategoryMap[routine]
+                val resolved = if (mapped != null && mapped in categoriesById) mapped else fallbackCatId
+                resolved == heatmapCategoryId
+            }
+        }
+    }
+
+    val heatmapCommentKeys = remember(routineComments) {
+        routineComments.filterValues { it.isNotBlank() }.keys
+    }
+
+    val heatmapDays = remember(
+        heatmapYear,
+        heatmapMonth0,
+        heatmapRoutines,
+        routineCounts,
+        routineGoals,
+        routineNegativeStatus,
+        routineEligibleDays,
+        historyIndex,
+        heatmapCommentKeys,
+        todayStr
+    ) {
+        RoutineAnalytics.computeMonthlyHeatmap(
+            year = heatmapYear,
+            month0Based = heatmapMonth0,
+            routines = heatmapRoutines,
+            routineCounts = routineCounts,
+            routineGoals = routineGoals,
+            routineNegativeStatus = routineNegativeStatus,
+            routineEligibleDays = routineEligibleDays,
+            historyIndex = historyIndex,
+            commentDatesAndRoutines = heatmapCommentKeys,
+            todayStr = todayStr
+        )
+    }
+
+    val commentsForSelectedDay = remember(selectedHeatmapDay, routineComments, heatmapRoutines) {
+        val day = selectedHeatmapDay ?: return@remember emptyList<Pair<String, String>>()
+        val allowedSet = heatmapRoutines.toSet()
+        routineComments.entries
+            .filter { (key, value) ->
+                value.isNotBlank() &&
+                    key.substringBefore("|") == day.dateStr &&
+                    key.substringAfter("|") in allowedSet
+            }
+            .map { (key, value) -> key.substringAfter("|") to value }
+    }
+
+    val isNextMonthDisabled = heatmapYear > currentYear || (heatmapYear == currentYear && heatmapMonth0 >= currentMonth0)
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             RoutineChartSection(
                 routines = routines,
                 routineCounts = routineCounts,
+                routineGoals = routineGoals,
+                routineNegativeStatus = routineNegativeStatus,
+                routineEligibleDays = routineEligibleDays,
                 routineHistory = routineHistory,
-                routineComments = routineComments
+                routineComments = routineComments,
+                routineCategories = routineCategories,
+                routineCategoryMap = routineCategoryMap,
+                routineStreaks = routineStreaks,
+                isDarkMode = isDarkMode
             )
         }
 
         item {
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         }
 
         item {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Insights sobre Hábitos",
+                    text = "Resumo do Período",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
 
                 Box {
-                    OutlinedButton(onClick = { expandedFilter = true }) {
-                        Text(currentFilter.label)
+                    OutlinedButton(
+                        onClick = { expandedFilter = true },
+                        modifier = Modifier.testTag("insights_period_filter")
+                    ) {
+                        Text(currentFilter.label, maxLines = 1)
                     }
                     DropdownMenu(
                         expanded = expandedFilter,
@@ -480,62 +589,227 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
         }
 
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Card(
                     modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text("Cultivar", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Text("${(overallCultivationRate * 100).toInt()}%", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Text("sucesso no período", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha=0.7f))
+                        Text(
+                            "${(overallCultivationRate * 100).toInt()}%",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            "sucesso",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                        )
                     }
                 }
                 Card(
                     modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text("Evitar", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                        Text("${(overallAvoidanceRate * 100).toInt()}%", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                        Text("dentro do limite", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha=0.7f))
+                        Text(
+                            "${(overallAvoidanceRate * 100).toInt()}%",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            "no limite",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f)
+                        )
+                    }
+                }
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEvents,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text("Recorde", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Text(
+                            "${topBestStreak}d",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "seguidos",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
+                        )
                     }
                 }
             }
         }
 
+        item {
+            CategoryRankingCard(
+                rankings = categoryRankings,
+                isDark = isDarkMode
+            )
+        }
+
+        item {
+            MonthlyHeatmapCard(
+                year = heatmapYear,
+                month0Based = heatmapMonth0,
+                onPrevMonth = {
+                    selectedHeatmapDay = null
+                    if (heatmapMonth0 == 0) {
+                        heatmapMonth0 = 11
+                        heatmapYear -= 1
+                    } else {
+                        heatmapMonth0 -= 1
+                    }
+                },
+                onNextMonth = {
+                    if (!isNextMonthDisabled) {
+                        selectedHeatmapDay = null
+                        if (heatmapMonth0 == 11) {
+                            heatmapMonth0 = 0
+                            heatmapYear += 1
+                        } else {
+                            heatmapMonth0 += 1
+                        }
+                    }
+                },
+                isNextMonthDisabled = isNextMonthDisabled,
+                categories = routineCategories,
+                selectedCategoryId = heatmapCategoryId,
+                onSelectCategory = {
+                    heatmapCategoryId = it
+                    selectedHeatmapDay = null
+                },
+                days = heatmapDays,
+                selectedDay = selectedHeatmapDay,
+                onSelectDay = { selectedHeatmapDay = it },
+                commentsForSelectedDay = commentsForSelectedDay,
+                isDark = isDarkMode
+            )
+        }
+
         if (cultivationRoutines.isNotEmpty()) {
             item {
-                Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Taxa de Sucesso: Cultivar",
+                    text = "Taxa e Sequências: Cultivar",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
             items(cultivationRoutines.size) { index ->
                 val routine = cultivationRoutines[index]
                 val (successes, rate, totalDays) = routineStats[routine] ?: Triple(0, 0f, 0)
+                val cat = categoriesById[routineCategoryMap[routine] ?: fallbackCatId]
+                val catStyle = cat?.let { RoutineCategoryStyle.colorsFor(it.colorKey, isDarkMode) }
+                val streak = routineStreaks[routine] ?: RoutineStreakStats()
                 val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = rate,
-                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 1000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                    label = "progress_animation_cultivate"
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    label = "progress_animation_cultivate_$routine"
                 )
 
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(routine, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        Text("$successes / $totalDays dias (${(rate * 100).toInt()}%)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = routine,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (cat != null && catStyle != null) {
+                                    Surface(
+                                        color = catStyle.chipContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = cat.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = catStyle.chipContent,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                if (streak.currentStreak > 0) {
+                                    StreakPill(days = streak.currentStreak, isDark = isDarkMode, compact = true)
+                                }
+                                if (streak.bestStreak > 0) {
+                                    BestStreakPill(days = streak.bestStreak, isDark = isDarkMode)
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$successes/$totalDays (${(rate * 100).toInt()}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
                     LinearProgressIndicator(
                         progress = { animatedProgress },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.primaryContainer
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = catStyle?.accent ?: MaterialTheme.colorScheme.primary,
+                        trackColor = catStyle?.chipContainer ?: MaterialTheme.colorScheme.primaryContainer
                     )
                 }
             }
@@ -543,43 +817,98 @@ fun RoutinesInsights(viewModel: PlannerViewModel) {
 
         if (avoidanceRoutines.isNotEmpty()) {
             item {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Taxa de Sucesso: Evitar",
+                    text = "Taxa e Sequências: Evitar",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    color = RoutineCategoryStyle.avoidanceColors(isDarkMode).third
                 )
             }
 
             items(avoidanceRoutines.size) { index ->
                 val routine = avoidanceRoutines[index]
                 val (successes, rate, totalDays) = routineStats[routine] ?: Triple(0, 0f, 0)
+                val cat = categoriesById[routineCategoryMap[routine] ?: fallbackCatId]
+                val catStyle = cat?.let { RoutineCategoryStyle.colorsFor(it.colorKey, isDarkMode) }
+                val avoidanceColors = RoutineCategoryStyle.avoidanceColors(isDarkMode)
+                val streak = routineStreaks[routine] ?: RoutineStreakStats()
                 val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = rate,
-                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 1000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                    label = "progress_animation_avoid"
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    label = "progress_animation_avoid_$routine"
                 )
 
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(routine, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        Text("$successes / $totalDays dias (${(rate * 100).toInt()}%)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = routine,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (cat != null && catStyle != null) {
+                                    Surface(
+                                        color = catStyle.chipContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = cat.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = catStyle.chipContent,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                if (streak.currentStreak > 0) {
+                                    StreakPill(days = streak.currentStreak, isDark = isDarkMode, compact = true)
+                                }
+                                if (streak.bestStreak > 0) {
+                                    BestStreakPill(days = streak.bestStreak, isDark = isDarkMode)
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$successes/$totalDays (${(rate * 100).toInt()}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
                     LinearProgressIndicator(
                         progress = { animatedProgress },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                        color = MaterialTheme.colorScheme.tertiary,
-                        trackColor = MaterialTheme.colorScheme.tertiaryContainer
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = avoidanceColors.third,
+                        trackColor = RoutineCategoryStyle.avoidanceBadgeContainer(isDarkMode)
                     )
                 }
             }
         }
 
         item {
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
@@ -607,8 +936,15 @@ fun InsightCard(modifier: Modifier = Modifier, title: String, value: String, ico
 fun RoutineChartSection(
     routines: List<String>,
     routineCounts: Map<String, Int>,
+    routineGoals: Map<String, Int> = emptyMap(),
+    routineNegativeStatus: Map<String, Boolean> = emptyMap(),
+    routineEligibleDays: Map<String, Set<Int>> = emptyMap(),
     routineHistory: Set<String>,
-    routineComments: Map<String, String> = emptyMap()
+    routineComments: Map<String, String> = emptyMap(),
+    routineCategories: List<RoutineCategory> = emptyList(),
+    routineCategoryMap: Map<String, String> = emptyMap(),
+    routineStreaks: Map<String, RoutineStreakStats> = emptyMap(),
+    isDarkMode: Boolean = false
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var selectedRoutine by remember { mutableStateOf(routines.firstOrNull() ?: "") }
@@ -616,7 +952,24 @@ fun RoutineChartSection(
     var expandedRoutine by remember { mutableStateOf(false) }
     var expandedPeriod by remember { mutableStateOf(false) }
 
-    val sdf = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()) }
+    LaunchedEffect(routines) {
+        if (routines.isEmpty()) {
+            selectedRoutine = ""
+        } else if (selectedRoutine !in routines) {
+            selectedRoutine = routines.first()
+        }
+    }
+
+    val selectedGoal = routineGoals[selectedRoutine] ?: 1
+    val selectedIsNegative = routineNegativeStatus[selectedRoutine] ?: false
+    val selectedEligibleDays = routineEligibleDays[selectedRoutine] ?: setOf(1, 2, 3, 4, 5, 6, 7)
+    val selectedStreak = routineStreaks[selectedRoutine] ?: RoutineStreakStats()
+    val selectedCategory = remember(selectedRoutine, routineCategories, routineCategoryMap) {
+        val catId = routineCategoryMap[selectedRoutine]
+        routineCategories.find { it.id == catId } ?: routineCategories.firstOrNull()
+    }
+
+    val sdf = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale("pt", "BR")) }
     val todayStr = remember { sdf.format(java.util.Date()) }
 
     // Generate dates for the period
@@ -712,13 +1065,32 @@ fun RoutineChartSection(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                IconButton(onClick = {
-                    exportPdf(context, selectedRoutine, selectedPeriod.label, evalDates, routineCounts, routineHistory, filteredComments)
-                }) {
+                IconButton(
+                    onClick = {
+                        if (selectedRoutine.isNotBlank()) {
+                            exportPdf(
+                                context = context,
+                                routineName = selectedRoutine,
+                                periodLabel = selectedPeriod.label,
+                                evalDates = evalDates,
+                                routineCounts = routineCounts,
+                                routineHistory = routineHistory,
+                                filteredComments = filteredComments,
+                                goal = selectedGoal,
+                                isNegative = selectedIsNegative,
+                                eligibleDays = selectedEligibleDays,
+                                categoryName = selectedCategory?.name ?: "",
+                                streakStats = selectedStreak
+                            )
+                        }
+                    },
+                    enabled = selectedRoutine.isNotBlank(),
+                    modifier = Modifier.testTag("export_routine_pdf_button")
+                ) {
                     Icon(imageVector = Icons.Default.Share, contentDescription = "Exportar PDF")
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Routine Selector
                 Box(modifier = Modifier.weight(1f)) {
@@ -726,7 +1098,11 @@ fun RoutineChartSection(
                         onClick = { expandedRoutine = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(text = if (selectedRoutine.isBlank()) "Rotina..." else selectedRoutine, maxLines = 1)
+                        Text(
+                            text = if (selectedRoutine.isBlank()) "Rotina..." else selectedRoutine,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     DropdownMenu(
                         expanded = expandedRoutine,
@@ -749,7 +1125,7 @@ fun RoutineChartSection(
                         onClick = { expandedPeriod = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(selectedPeriod.label, maxLines = 1)
+                        Text(selectedPeriod.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     DropdownMenu(
                         expanded = expandedPeriod,
@@ -767,7 +1143,38 @@ fun RoutineChartSection(
                     }
                 }
             }
-            
+
+            if (selectedRoutine.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    selectedCategory?.let { cat ->
+                        val catStyle = RoutineCategoryStyle.colorsFor(cat.colorKey, isDarkMode)
+                        Surface(
+                            color = catStyle.chipContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = cat.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = catStyle.chipContent,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (selectedStreak.currentStreak > 0) {
+                        StreakPill(days = selectedStreak.currentStreak, isDark = isDarkMode)
+                    }
+                    if (selectedStreak.bestStreak > 0) {
+                        BestStreakPill(days = selectedStreak.bestStreak, isDark = isDarkMode, showLabel = true)
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
             
             if (chartData.isNotEmpty()) {
@@ -875,14 +1282,19 @@ fun exportPdf(
     evalDates: List<String>,
     routineCounts: Map<String, Int>,
     routineHistory: Set<String>,
-    filteredComments: List<Pair<String, String>>
+    filteredComments: List<Pair<String, String>>,
+    goal: Int = 1,
+    isNegative: Boolean = false,
+    eligibleDays: Set<Int> = setOf(1, 2, 3, 4, 5, 6, 7),
+    categoryName: String = "",
+    streakStats: RoutineStreakStats = RoutineStreakStats()
 ) {
     val pdfDocument = android.graphics.pdf.PdfDocument()
     val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
     var page = pdfDocument.startPage(pageInfo)
     var canvas = page.canvas
     val paint = android.graphics.Paint().apply {
-        textSize = 14f
+        textSize = 13f
         color = android.graphics.Color.BLACK
     }
     val titlePaint = android.graphics.Paint().apply {
@@ -890,28 +1302,58 @@ fun exportPdf(
         color = android.graphics.Color.BLACK
         isFakeBoldText = true
     }
-    
+
     var y = 50f
-    
+
     canvas.drawText("Relatório: $routineName", 50f, y, titlePaint)
-    y += 30f
-    canvas.drawText("Período: $periodLabel", 50f, y, paint)
-    y += 40f
-    
-    var successes = 0
-    val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
-    evalDates.forEach { dateStr ->
-        val count = if (dateStr == todayStr) {
-            routineCounts[routineName] ?: 0
-        } else {
-            val entry = routineHistory.find { it.startsWith("$dateStr|$routineName|") }
-            entry?.split("|")?.getOrNull(2)?.toIntOrNull() ?: 0
-        }
-        if (count > 0) successes++
+    y += 26f
+    if (categoryName.isNotBlank()) {
+        canvas.drawText("Categoria: $categoryName", 50f, y, paint)
+        y += 20f
     }
-    
-    canvas.drawText("Dias com sucesso: $successes / ${evalDates.size}", 50f, y, paint)
-    y += 40f
+    val goalLabel = if (isNegative) "Evitar (Limite: ${goal.coerceAtLeast(0)}/dia)" else "Cultivar (Meta: ${maxOf(1, goal)}/dia)"
+    canvas.drawText("Tipo / Meta: $goalLabel", 50f, y, paint)
+    y += 20f
+    canvas.drawText("Período: $periodLabel", 50f, y, paint)
+    y += 26f
+
+    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale("pt", "BR"))
+    val todayStr = sdf.format(java.util.Date())
+    val historyIndex = RoutineAnalytics.computeHistoryIndex(routineHistory)
+    val minDate = historyIndex.minDateByRoutine[routineName] ?: todayStr
+    val checkCal = Calendar.getInstance()
+
+    var successes = 0
+    var totalEligibleDays = 0
+    evalDates.forEach { dateStr ->
+        val dateObj = try { sdf.parse(dateStr) } catch (_: Exception) { null }
+        val dayOfWeek = if (dateObj != null) {
+            checkCal.time = dateObj
+            checkCal.get(Calendar.DAY_OF_WEEK)
+        } else 1
+        if (dayOfWeek in eligibleDays && dateStr >= minDate && dateStr <= todayStr) {
+            totalEligibleDays++
+            val count = if (dateStr == todayStr) {
+                routineCounts[routineName] ?: 0
+            } else {
+                historyIndex.countsByDateAndRoutine["$dateStr|$routineName"] ?: 0
+            }
+            if (RoutineAnalytics.isRoutineDaySuccessful(count, goal, isNegative)) {
+                successes++
+            }
+        }
+    }
+
+    val ratePercent = if (totalEligibleDays == 0) 0 else ((successes.toFloat() / totalEligibleDays.toFloat()) * 100).toInt()
+    canvas.drawText("Dias com sucesso: $successes / $totalEligibleDays ($ratePercent%)", 50f, y, paint)
+    y += 20f
+    canvas.drawText(
+        "Sequência atual: ${streakStats.currentStreak} dias  |  Recorde: ${streakStats.bestStreak} dias",
+        50f,
+        y,
+        paint
+    )
+    y += 36f
     
     canvas.drawText("Anotações do período:", 50f, y, titlePaint)
     y += 30f

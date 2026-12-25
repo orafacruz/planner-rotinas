@@ -57,7 +57,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Add
@@ -104,9 +104,12 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val routineCategories by viewModel.routineCategories.collectAsStateWithLifecycle()
     val routineCategoryMap by viewModel.routineCategoryMap.collectAsStateWithLifecycle()
+    val cloudUserEmail by viewModel.cloudUserEmail.collectAsStateWithLifecycle()
+    val cloudSyncStatus by viewModel.cloudSyncStatus.collectAsStateWithLifecycle()
     
     val context = LocalContext.current
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var isCloudAuthBusy by remember { mutableStateOf(false) }
     var showCategoriesDialog by remember { mutableStateOf(false) }
     var showAddRoutineDialog by remember { mutableStateOf(false) }
     var lastTaskViewMode by rememberSaveable { mutableStateOf(ViewMode.DAILY) }
@@ -221,7 +224,7 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
                     actions = {
                         if (isTasksTabSelected) {
                             IconButton(onClick = { showCategoriesDialog = true }) {
-                                Icon(Icons.Default.List, contentDescription = "Categorias de Tarefas", tint = MaterialTheme.colorScheme.onBackground)
+                                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Categorias de Tarefas", tint = MaterialTheme.colorScheme.onBackground)
                             }
                         }
                         IconButton(onClick = { viewModel.toggleTheme() }) {
@@ -387,6 +390,7 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
                             routineHistoryMap = viewModel.routineHistoryMap.collectAsStateWithLifecycle().value,
                             routineCategories = routineCategories,
                             routineCategoryMap = routineCategoryMap,
+                            routineStreaks = viewModel.routineStreaks.collectAsStateWithLifecycle().value,
                             isSoundEnabled = viewModel.isSoundEnabled.collectAsStateWithLifecycle().value,
                             isDarkMode = isDarkMode,
                             targetRoutine = uiState.targetRoutine,
@@ -472,6 +476,39 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
             isSyncing = uiState.isSyncing,
             syncMessage = uiState.syncMessage,
             isSyncError = uiState.isSyncError,
+            cloudUserEmail = cloudUserEmail,
+            cloudSyncStatus = cloudSyncStatus,
+            isCloudAuthBusy = isCloudAuthBusy,
+            onCloudSignIn = {
+                coroutineScope.launch {
+                    isCloudAuthBusy = true
+                    when (val result = GoogleAuthHelper.onGoogleSignInClicked(context)) {
+                        is AuthResult.Success -> {
+                            viewModel.attachCloudUser(result.uid, result.email)
+                            Toast.makeText(context, "Sincronização em tempo real ativada!", Toast.LENGTH_SHORT).show()
+                        }
+                        AuthResult.Cancelled -> {
+                            Toast.makeText(context, "Login cancelado.", Toast.LENGTH_SHORT).show()
+                        }
+                        AuthResult.NoAuthorizedAccount -> {
+                            Toast.makeText(context, "Nenhuma conta Google disponível neste aparelho.", Toast.LENGTH_LONG).show()
+                        }
+                        is AuthResult.Error -> {
+                            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    isCloudAuthBusy = false
+                }
+            },
+            onCloudSignOut = {
+                coroutineScope.launch {
+                    isCloudAuthBusy = true
+                    viewModel.detachCloudUser()
+                    GoogleAuthHelper.signOut(context)
+                    isCloudAuthBusy = false
+                    Toast.makeText(context, "Conta Google desconectada.", Toast.LENGTH_SHORT).show()
+                }
+            },
             onExportCsv = {
                 val csvData = ExportHelper.generateCsv(
                     tasks = allTasks,

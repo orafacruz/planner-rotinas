@@ -1,0 +1,133 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Shared security helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidColorKey(colorKey) {
+      return colorKey in ['mint', 'amber', 'indigo', 'sky', 'lavender', 'rose'];
+    }
+
+    function isValidDateStr(dateStr) {
+      return dateStr is string && dateStr.size() == 10 && dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidCategory(data, userId) {
+      return data.keys().hasAll(['userId', 'name', 'colorKey', 'iconKey', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'colorKey', 'iconKey', 'order', 'createdAt', 'updatedAt'])
+        && data.userId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && isValidColorKey(data.colorKey)
+        && data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoutine(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'name', 'dailyGoal', 'weeklyGoal', 'negative',
+          'eligibleDays', 'categoryId', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'name', 'dailyGoal', 'weeklyGoal', 'negative',
+          'eligibleDays', 'categoryId', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.dailyGoal is int && data.dailyGoal >= 0 && data.dailyGoal <= 999
+        && data.weeklyGoal is int && data.weeklyGoal >= 1 && data.weeklyGoal <= 7
+        && data.negative is bool
+        && data.eligibleDays is list && data.eligibleDays.size() >= 1 && data.eligibleDays.size() <= 7
+        && data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 64
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoutineLog(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'dateStr', 'routineId', 'routineName', 'count', 'comment', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'dateStr', 'routineId', 'routineName', 'count', 'comment', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == userId
+        && isValidDateStr(data.dateStr)
+        && data.routineId is string && data.routineId.size() >= 1 && data.routineId.size() <= 128
+        && data.routineName is string && data.routineName.size() >= 1 && data.routineName.size() <= 120
+        && data.count is int && data.count >= 0 && data.count <= 9999
+        && data.comment is string && data.comment.size() <= 2000
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // ---- User-scoped routine collections ----
+    match /users/{userId}/routine_categories/{categoryId} {
+      allow get: if isOwner(userId) && isValidId(categoryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(categoryId)
+        && isValidCategory(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidId(categoryId)
+        && isValidCategory(request.resource.data, userId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'colorKey', 'iconKey', 'order', 'updatedAt'])
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId) && isValidId(categoryId);
+    }
+
+    match /users/{userId}/routines/{routineId} {
+      allow get: if isOwner(userId) && isValidId(routineId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(routineId)
+        && isValidRoutine(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidId(routineId)
+        && isValidRoutine(request.resource.data, userId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'dailyGoal', 'weeklyGoal', 'negative', 'eligibleDays', 'categoryId', 'order', 'updatedAt'])
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId) && isValidId(routineId);
+    }
+
+    match /users/{userId}/routine_logs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(logId)
+        && isValidRoutineLog(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidId(logId)
+        && isValidRoutineLog(request.resource.data, userId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['routineName', 'count', 'comment', 'updatedAt'])
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.dateStr == resource.data.dateStr
+        && request.resource.data.routineId == resource.data.routineId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+
+    // ---- Default deny catch-all ----
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

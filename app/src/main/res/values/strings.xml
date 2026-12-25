@@ -4,4 +4,9 @@
     <string name="routines_widget_description">Widget de Rotinas</string>
     <string name="tasks_widget_name">Planner - Tarefas</string>
     <string name="routines_widget_name">Planner - Rotinas</string>
+    <string name="cloud_sync_title">Sincronização Web (Nuvem)</string>
+    <string name="cloud_sync_sign_in">Entrar com Google</string>
+    <string name="cloud_sync_sign_out">Desconectar conta Google</string>
+    <string name="cloud_sync_connected">Conectado em tempo real</string>
+    <string name="cloud_sync_offline_mode">Modo local (sem nuvem)</string>
 </resources>

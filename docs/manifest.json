@@ -1,0 +1,20 @@
+{
+  "name": "Planner — Rotinas",
+  "short_name": "Planner",
+  "description": "Rotinas, categorias e insights sincronizados em tempo real com seu app Android.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#6750A4",
+  "background_color": "#FEF7FF",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

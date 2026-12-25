@@ -314,21 +314,82 @@ class PreferencesManager(val context: Context) {
         editor.apply()
     }
 
-    fun checkAndResetRoutines() {
+    var isRoutineDataMigratedToRoom: Boolean
+        get() = prefs.getBoolean("routine_data_migrated_to_room_v1", false)
+        set(value) {
+            prefs.edit().putBoolean("routine_data_migrated_to_room_v1", value).apply()
+        }
+
+    fun checkAndResetRoutinesReturningEntries(): List<RoutineHistoryEntity> {
         val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale("pt", "BR")).format(java.util.Date())
         val lastDate = routineCountsDate
+        val archived = mutableListOf<RoutineHistoryEntity>()
         if (lastDate.isNotEmpty() && lastDate != todayStr) {
             val history = routineHistory.toMutableSet()
             routines.forEach { r ->
                 val count = getRoutineCount(r)
                 history.add("$lastDate|$r|$count")
+                if (count > 0) {
+                    archived.add(RoutineHistoryEntity(dateStr = lastDate, routineName = r, count = count))
+                }
             }
             routineHistory = history
-            
+
             resetRoutineCounts()
             routineCountsDate = todayStr
         } else if (lastDate.isEmpty()) {
             routineCountsDate = todayStr
         }
+        return archived
+    }
+
+    fun checkAndResetRoutines() {
+        checkAndResetRoutinesReturningEntries()
+    }
+
+    var routineIdMap: Map<String, String>
+        get() {
+            val json = prefs.getString("routine_id_map_v1", null) ?: return emptyMap()
+            return try {
+                val type = object : com.google.gson.reflect.TypeToken<Map<String, String>>() {}.type
+                com.google.gson.Gson().fromJson<Map<String, String>>(json, type) ?: emptyMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+        set(value) {
+            val json = com.google.gson.Gson().toJson(value)
+            prefs.edit().putString("routine_id_map_v1", json).apply()
+        }
+
+    fun getOrCreateRoutineId(routineName: String): String {
+        val current = routineIdMap
+        val existing = current[routineName]
+        if (!existing.isNullOrBlank()) return existing
+        val generated = RoutineSyncIds.stableRoutineId(routineName)
+        routineIdMap = current + (routineName to generated)
+        return generated
+    }
+
+    fun bindRoutineId(routineName: String, routineId: String) {
+        if (routineName.isBlank() || routineId.isBlank()) return
+        val updated = routineIdMap.toMutableMap()
+        updated[routineName] = routineId
+        routineIdMap = updated
+    }
+
+    fun renameRoutineIdMapping(oldName: String, newName: String) {
+        val updated = routineIdMap.toMutableMap()
+        val existingId = updated.remove(oldName) ?: RoutineSyncIds.stableRoutineId(oldName)
+        updated[newName] = existingId
+        routineIdMap = updated
+    }
+
+    fun removeRoutineIdMapping(routineName: String) {
+        val updated = routineIdMap.toMutableMap()
+        if (updated.remove(routineName) != null) {
+            routineIdMap = updated
+        }
     }
 }
+

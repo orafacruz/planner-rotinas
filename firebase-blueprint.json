@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "RoutineCategory": {
+      "title": "RoutineCategory",
+      "description": "User-owned routine category shown in Bento grid and Web PWA",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name (1-60 chars)"
+        },
+        "colorKey": {
+          "type": "string",
+          "enum": ["mint", "amber", "indigo", "sky", "lavender", "rose"],
+          "description": "Theme color key matching Android RoutineCategoryStyle"
+        },
+        "iconKey": {
+          "type": "string",
+          "description": "Icon identifier (1-40 chars)"
+        },
+        "order": {
+          "type": "integer",
+          "description": "Sort order (>= 0)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp"
+        }
+      },
+      "required": ["userId", "name", "colorKey", "iconKey", "order", "createdAt", "updatedAt"]
+    },
+    "Routine": {
+      "title": "Routine",
+      "description": "User-owned daily habit or avoidance target synced across Android and Web",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Routine display name (1-120 chars)"
+        },
+        "dailyGoal": {
+          "type": "integer",
+          "description": "Daily target count (0-999)"
+        },
+        "weeklyGoal": {
+          "type": "integer",
+          "description": "Weekly target days (1-7)"
+        },
+        "negative": {
+          "type": "boolean",
+          "description": "True for avoidance/limit routines, false for positive habits"
+        },
+        "eligibleDays": {
+          "type": "array",
+          "description": "Calendar DAY_OF_WEEK ints (1=Sun..7=Sat), size 1-7",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Parent RoutineCategory ID (1-64 chars)"
+        },
+        "order": {
+          "type": "integer",
+          "description": "Sort order (>= 0)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "dailyGoal",
+        "weeklyGoal",
+        "negative",
+        "eligibleDays",
+        "categoryId",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoutineLog": {
+      "title": "RoutineLog",
+      "description": "Daily count and optional note for a specific routine and date (doc ID = dateStr__routineId)",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "dateStr": {
+          "type": "string",
+          "description": "ISO date string YYYY-MM-DD"
+        },
+        "routineId": {
+          "type": "string",
+          "description": "Reference to Routine document ID"
+        },
+        "routineName": {
+          "type": "string",
+          "description": "Denormalized routine name for readable logs/export (1-120 chars)"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Recorded count for that date (0-9999)"
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional note for that routine/date (0-2000 chars)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp"
+        }
+      },
+      "required": [
+        "userId",
+        "dateStr",
+        "routineId",
+        "routineName",
+        "count",
+        "comment",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/routine_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/RoutineCategory" },
+      "description": "User-scoped routine categories"
+    },
+    "/users/{userId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/Routine" },
+      "description": "User-scoped routine definitions"
+    },
+    "/users/{userId}/routine_logs/{logId}": {
+      "schema": { "$ref": "#/entities/RoutineLog" },
+      "description": "User-scoped daily routine counts and comments"
+    }
+  }
+}

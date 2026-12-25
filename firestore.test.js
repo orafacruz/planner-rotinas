@@ -1,0 +1,167 @@
+import { readFileSync } from "node:fs";
+import test, { before, after, beforeEach } from "node:test";
+import {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} from "@firebase/rules-unit-testing";
+import {
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  collection,
+  serverTimestamp,
+} from "firebase/firestore";
+
+const DATABASE_ID = "ai-studio-android-planner-55d2e5bd-70b2-47eb-945c-19e75aa6d16b";
+const PROJECT_ID = "planner-rules-test";
+
+let testEnv;
+
+before(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      databaseId: DATABASE_ID,
+      rules: readFileSync("firestore.rules", "utf8"),
+      host: "127.0.0.1",
+      port: 8085,
+    },
+  });
+});
+
+after(async () => {
+  await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+});
+
+function ownerDb(uid = "alice") {
+  return testEnv.authenticatedContext(uid).firestore(DATABASE_ID);
+}
+
+test("unauthenticated users cannot read or write routine collections", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore(DATABASE_ID);
+  await assertFails(getDocs(collection(unauth, "users/alice/routines")));
+  await assertFails(
+    setDoc(doc(unauth, "users/alice/routines/r1"), {
+      userId: "alice",
+      name: "Ler",
+      dailyGoal: 1,
+      weeklyGoal: 7,
+      negative: false,
+      eligibleDays: [1, 2, 3, 4, 5, 6, 7],
+      categoryId: "saude",
+      order: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("owner can create, update, list, and delete routine category", async () => {
+  const db = ownerDb("alice");
+  const ref = doc(db, "users/alice/routine_categories/saude");
+  await assertSucceeds(
+    setDoc(ref, {
+      userId: "alice",
+      name: "Saúde",
+      colorKey: "mint",
+      iconKey: "favorite",
+      order: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(getDoc(ref));
+  await assertSucceeds(getDocs(collection(db, "users/alice/routine_categories")));
+  await assertSucceeds(
+    updateDoc(ref, {
+      name: "Saúde & Energia",
+      colorKey: "sky",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(deleteDoc(ref));
+});
+
+test("other users cannot read or modify alice's data", async () => {
+  const alice = ownerDb("alice");
+  const bob = ownerDb("bob");
+  await assertSucceeds(
+    setDoc(doc(alice, "users/alice/routines/r1"), {
+      userId: "alice",
+      name: "Alongar-se",
+      dailyGoal: 1,
+      weeklyGoal: 7,
+      negative: false,
+      eligibleDays: [1, 2, 3, 4, 5, 6, 7],
+      categoryId: "saude",
+      order: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(getDoc(doc(bob, "users/alice/routines/r1")));
+  await assertFails(getDocs(collection(bob, "users/alice/routines")));
+  await assertFails(
+    updateDoc(doc(bob, "users/alice/routines/r1"), {
+      name: "Hacked",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(deleteDoc(doc(bob, "users/alice/routines/r1")));
+});
+
+test("rejects invalid routine fields and immutable userId changes", async () => {
+  const db = ownerDb("alice");
+  await assertFails(
+    setDoc(doc(db, "users/alice/routine_categories/bad"), {
+      userId: "alice",
+      name: "Test",
+      colorKey: "neon-invalid",
+      iconKey: "star",
+      order: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const logRef = doc(db, "users/alice/routine_logs/2026-12-25__r1");
+  await assertSucceeds(
+    setDoc(logRef, {
+      userId: "alice",
+      dateStr: "2026-12-25",
+      routineId: "r1",
+      routineName: "Água",
+      count: 3,
+      comment: "Ótimo dia",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    updateDoc(logRef, {
+      userId: "bob",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    updateDoc(logRef, {
+      dateStr: "2026-12-26",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    updateDoc(logRef, {
+      count: 4,
+      comment: "Meta batida",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
