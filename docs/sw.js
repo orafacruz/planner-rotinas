@@ -1,10 +1,14 @@
-const CACHE_NAME = "planner-web-shell-v8";
+const CACHE_NAME = "planner-web-shell-v9";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./analytics.js",
+  "./notes-model.js",
+  "./notes-voice.js",
+  "./notes-ui.js",
+  "./whisper-worker.js",
   "./firebase-config.js",
   "./firebase-sync.js",
   "./privacidade.html",

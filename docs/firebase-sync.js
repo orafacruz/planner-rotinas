@@ -88,6 +88,7 @@ export class PlannerCloud {
     this.knownCategoryIds = new Set();
     this.knownRoutineIds = new Set();
     this.knownLogIds = new Set();
+    this.knownNoteIds = new Set();
   }
 
   listenAuth(callback) {
@@ -104,10 +105,11 @@ export class PlannerCloud {
     this.knownCategoryIds.clear();
     this.knownRoutineIds.clear();
     this.knownLogIds.clear();
+    this.knownNoteIds.clear();
     return signOut(this.auth);
   }
 
-  subscribeAll(uid, { onCategories, onRoutines, onLogs, onError }) {
+  subscribeAll(uid, { onCategories, onRoutines, onLogs, onNotes, onError }) {
     const unsubs = [];
 
     unsubs.push(
@@ -152,6 +154,21 @@ export class PlannerCloud {
         (err) => onError(err, "histórico")
       )
     );
+
+    if (typeof onNotes === "function") {
+      unsubs.push(
+        onSnapshot(
+          collection(this.db, "users", uid, "notes"),
+          { includeMetadataChanges: true },
+          (snap) => {
+            const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            this.knownNoteIds = new Set(items.map((i) => i.id));
+            onNotes(items, snap.metadata.fromCache);
+          },
+          (err) => onError(err, "notas")
+        )
+      );
+    }
 
     return () => unsubs.forEach((fn) => fn());
   }
@@ -266,6 +283,66 @@ export class PlannerCloud {
     }
   }
 
+  async upsertNote(uid, note) {
+    const cleanId = String(note.id || "")
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .slice(0, 128);
+    if (!cleanId) throw new Error("ID de nota inválido.");
+    const ref = doc(this.db, "users", uid, "notes", cleanId);
+    const cleanTitle = String(note.title || "").trim().slice(0, 120);
+    const allowedTypes = new Set(["text", "bullet", "number", "check"]);
+    const rawBlocks = Array.isArray(note.blocks) && note.blocks.length ? note.blocks : [{ id: "b_init", type: "text", text: "", checked: false }];
+    const cleanBlocks = rawBlocks.slice(0, 250).map((b, i) => {
+      const type = allowedTypes.has(b?.type) ? b.type : "text";
+      return {
+        id: String(b?.id || `b_${i}`).trim().slice(0, 40) || `b_${i}`,
+        type,
+        text: String(b?.text || "").slice(0, 2000),
+        checked: type === "check" ? Boolean(b?.checked) : false,
+      };
+    });
+    const plainText = cleanBlocks
+      .map((b) => b.text.trim())
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 12000);
+    const pinned = Boolean(note.pinned);
+
+    if (this.knownNoteIds.has(cleanId)) {
+      await updateDoc(ref, {
+        title: cleanTitle,
+        blocks: cleanBlocks,
+        plainText,
+        pinned,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        title: cleanTitle,
+        blocks: cleanBlocks,
+        plainText,
+        pinned,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      this.knownNoteIds.add(cleanId);
+    }
+  }
+
+  async toggleNotePin(uid, noteId, nextPinned) {
+    const ref = doc(this.db, "users", uid, "notes", noteId);
+    await updateDoc(ref, {
+      pinned: Boolean(nextPinned),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  async deleteNote(uid, noteId) {
+    await deleteDoc(doc(this.db, "users", uid, "notes", noteId));
+    this.knownNoteIds.delete(noteId);
+  }
+
   async submitFeedback(user, { rating = 0, topics = [], message = "", page = "routines", allowContact = true }) {
     const allowedTopics = new Set([
       "o_que_gostei",
@@ -274,7 +351,7 @@ export class PlannerCloud {
       "sugestao_recurso",
       "visual_usabilidade",
     ]);
-    const allowedPages = new Set(["routines", "insights", "categories", "account"]);
+    const allowedPages = new Set(["routines", "insights", "categories", "notes", "account"]);
     const cleanRating = Math.max(0, Math.min(5, Math.trunc(Number(rating) || 0)));
     const cleanTopics = Array.isArray(topics)
       ? [...new Set(topics.filter((t) => allowedTopics.has(t)))].slice(0, 5)

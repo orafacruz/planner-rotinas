@@ -7,7 +7,7 @@
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.googleusercontent.com; font-src 'self'; connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src 'self' https://gen-lang-client-0870761917.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.googleusercontent.com; font-src 'self'; connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; media-src 'self' blob:; frame-src 'self' https://gen-lang-client-0870761917.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <title>Planner — Rotinas</title>
   <link rel="manifest" href="./manifest.json" />
@@ -30,6 +30,7 @@
       <button data-tab="routines" class="active">Rotinas</button>
       <button data-tab="insights">Insights</button>
       <button data-tab="categories">Categorias</button>
+      <button data-tab="notes">Notas</button>
       <button data-tab="account">Conta</button>
     </nav>
 
@@ -73,6 +74,7 @@
     <button data-tab="routines" class="active"><span>✓</span><span>Rotinas</span></button>
     <button data-tab="insights"><span>📊</span><span>Insights</span></button>
     <button data-tab="categories"><span>🏷</span><span>Categorias</span></button>
+    <button data-tab="notes"><span>📝</span><span>Notas</span></button>
     <button data-tab="account"><span>👤</span><span>Conta</span></button>
   </nav>
 

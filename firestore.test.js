@@ -236,3 +236,62 @@ test("verified user can submit & view own feedback; admin manages all", async ()
   );
   await assertSucceeds(deleteDoc(doc(admin, "feedback/fb_12345")));
 });
+
+test("owner can manage own notes; cross-user and invalid payloads are denied", async () => {
+  const alice = ownerDb("alice");
+  const bob = ownerDb("bob");
+  const noteRef = doc(alice, "users/alice/notes/note_1");
+
+  await assertSucceeds(
+    setDoc(noteRef, {
+      userId: "alice",
+      title: "Ideias da semana",
+      blocks: [
+        { id: "b1", type: "text", text: "Resumo", checked: false },
+        { id: "b2", type: "check", text: "Revisar metas", checked: true },
+      ],
+      plainText: "Resumo\nRevisar metas",
+      pinned: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await assertSucceeds(getDoc(noteRef));
+  await assertSucceeds(getDocs(collection(alice, "users/alice/notes")));
+  await assertFails(getDoc(doc(bob, "users/alice/notes/note_1")));
+  await assertFails(getDocs(collection(bob, "users/alice/notes")));
+  await assertFails(
+    updateDoc(doc(bob, "users/alice/notes/note_1"), {
+      title: "Invadido",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(deleteDoc(doc(bob, "users/alice/notes/note_1")));
+  await assertFails(
+    updateDoc(noteRef, {
+      userId: "bob",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    setDoc(doc(alice, "users/alice/notes/bad_empty"), {
+      userId: "alice",
+      title: "Sem blocos",
+      blocks: [],
+      plainText: "",
+      pinned: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    updateDoc(noteRef, {
+      title: "Ideias atualizadas",
+      pinned: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(deleteDoc(noteRef));
+});
+

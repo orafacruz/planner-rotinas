@@ -132,6 +132,34 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(logId);
     }
 
+    function isValidNote(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'blocks', 'plainText', 'pinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'blocks', 'plainText', 'pinned', 'createdAt', 'updatedAt'])
+        && data.userId == userId
+        && data.title is string && data.title.size() <= 120
+        && data.blocks is list && data.blocks.size() >= 1 && data.blocks.size() <= 250
+        && data.plainText is string && data.plainText.size() <= 12000
+        && data.pinned is bool
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isOwner(userId) && isValidId(noteId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(noteId)
+        && isValidNote(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidId(noteId)
+        && isValidNote(request.resource.data, userId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['title', 'blocks', 'plainText', 'pinned', 'updatedAt'])
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId) && isValidId(noteId);
+    }
+
     function isAdmin() {
       return isSignedIn()
         && request.auth.token.email is string
@@ -159,7 +187,7 @@ service cloud.firestore {
         && data.message is string
         && data.message.size() >= 3
         && data.message.size() <= 2000
-        && data.page in ['routines', 'insights', 'categories', 'account']
+        && data.page in ['routines', 'insights', 'categories', 'notes', 'account']
         && data.allowContact is bool
         && data.deviceInfo is string && data.deviceInfo.size() <= 120
         && data.status == 'novo'

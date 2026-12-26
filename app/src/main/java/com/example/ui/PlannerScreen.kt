@@ -69,7 +69,10 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -112,6 +115,9 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
     var isCloudAuthBusy by remember { mutableStateOf(false) }
     var showCategoriesDialog by remember { mutableStateOf(false) }
     var showAddRoutineDialog by remember { mutableStateOf(false) }
+    var createNoteSignal by remember { mutableStateOf(0) }
+    var isNoteEditorOpen by remember { mutableStateOf(false) }
+    val cloudUid = remember(cloudUserEmail) { Firebase.auth.currentUser?.uid }
     var lastTaskViewMode by rememberSaveable { mutableStateOf(ViewMode.DAILY) }
     LaunchedEffect(uiState.viewMode) {
         if (uiState.viewMode == ViewMode.DAILY || uiState.viewMode == ViewMode.WEEKLY || uiState.viewMode == ViewMode.MONTHLY) {
@@ -212,11 +218,15 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (uiState.viewMode != ViewMode.ROUTINES) {
+            if (uiState.viewMode != ViewMode.ROUTINES && !(uiState.viewMode == ViewMode.NOTES && isNoteEditorOpen)) {
                 TopAppBar(
                     title = {
                         Text(
-                            text = if (uiState.viewMode == ViewMode.INSIGHTS) "Insights" else "Tarefas",
+                            text = when (uiState.viewMode) {
+                                ViewMode.INSIGHTS -> "Insights"
+                                ViewMode.NOTES -> "Notas"
+                                else -> "Tarefas"
+                            },
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -265,6 +275,13 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
                     onClick = { viewModel.setViewMode(ViewMode.INSIGHTS) },
                     modifier = Modifier.testTag("nav_tab_insights")
                 )
+                NavigationBarItem(
+                    icon = { Icon(Icons.Default.Description, contentDescription = "Notas") },
+                    label = { Text("Notas", maxLines = 1) },
+                    selected = uiState.viewMode == ViewMode.NOTES,
+                    onClick = { viewModel.setViewMode(ViewMode.NOTES) },
+                    modifier = Modifier.testTag("nav_tab_notes")
+                )
             }
         },
         floatingActionButton = {
@@ -290,6 +307,19 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
                         .testTag("add_task_fab")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Nova Tarefa")
+                }
+                ViewMode.NOTES -> if (!isNoteEditorOpen && !cloudUid.isNullOrBlank()) {
+                    FloatingActionButton(
+                        onClick = { createNoteSignal++ },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .size(56.dp)
+                            .testTag("add_note_fab")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Nova Nota")
+                    }
                 }
                 ViewMode.MONTHLY, ViewMode.INSIGHTS -> Unit
             }
@@ -427,6 +457,12 @@ fun PlannerScreen(viewModel: PlannerViewModel) {
                             onRequestAddRoutine = { showAddRoutineDialog = true }
                         )
                         ViewMode.INSIGHTS -> InsightsDashboard(allTasks, viewModel, categories)
+                        ViewMode.NOTES -> NotesView(
+                            cloudUid = cloudUid,
+                            onOpenSettings = { showSettingsDialog = true },
+                            openCreateSignal = createNoteSignal,
+                            onEditorVisibilityChange = { open -> isNoteEditorOpen = open }
+                        )
                     }
                 }
             }

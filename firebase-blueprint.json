@@ -165,7 +165,7 @@
         "rating": { "type": "integer" },
         "topics": { "type": "array", "items": { "type": "string" } },
         "message": { "type": "string" },
-        "page": { "type": "string", "enum": ["routines", "insights", "categories", "account"] },
+        "page": { "type": "string", "enum": ["routines", "insights", "categories", "notes", "account"] },
         "allowContact": { "type": "boolean" },
         "deviceInfo": { "type": "string" },
         "status": { "type": "string", "enum": ["novo", "em_analise", "concluido", "arquivado"] },
@@ -177,6 +177,34 @@
         "userId", "userEmail", "protocol", "rating", "topics", "message",
         "page", "allowContact", "deviceInfo", "status", "adminNote", "createdAt", "updatedAt"
       ]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "User-owned structured note with typed blocks (text, bullet, number, check) synced across Android and Web",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Optional note title (0-120 chars)" },
+        "blocks": {
+          "type": "array",
+          "description": "Ordered list of content blocks (1-250 items)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "type": "string", "enum": ["text", "bullet", "number", "check"] },
+              "text": { "type": "string" },
+              "checked": { "type": "boolean" }
+            },
+            "required": ["id", "type", "text", "checked"]
+          }
+        },
+        "plainText": { "type": "string", "description": "Derived plain text for client search and previews (0-12000 chars)" },
+        "pinned": { "type": "boolean", "description": "Whether the note is pinned to the top" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["userId", "title", "blocks", "plainText", "pinned", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -191,6 +219,10 @@
     "/users/{userId}/routine_logs/{logId}": {
       "schema": { "$ref": "#/entities/RoutineLog" },
       "description": "User-scoped daily routine counts and comments"
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "User-scoped notes with structured blocks and checkpoints"
     },
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/Feedback" },

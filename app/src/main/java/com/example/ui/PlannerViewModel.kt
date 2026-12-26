@@ -32,7 +32,7 @@ data class PlannerUiState(
 )
 
 enum class ViewMode {
-    DAILY, WEEKLY, MONTHLY, ROUTINES, INSIGHTS
+    DAILY, WEEKLY, MONTHLY, ROUTINES, INSIGHTS, NOTES
 }
 
 class PlannerViewModel(

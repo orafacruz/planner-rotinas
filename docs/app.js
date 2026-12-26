@@ -18,6 +18,7 @@ import {
   shortIdSuffix,
   slugifyId,
 } from "./firebase-sync.js";
+import { openNoteEditorModal, renderNotesTab } from "./notes-ui.js";
 
 const COLOR_OPTIONS = [
   { key: "mint", label: "Menta" },
@@ -92,6 +93,8 @@ const state = {
   categories: [],
   routines: [],
   logs: [],
+  notes: [],
+  notesSearchQuery: "",
   syncStatus: "offline",
   syncText: "Aguardando login",
   deferredPrompt: null,
@@ -126,6 +129,7 @@ const PAGE_LABELS = {
   routines: "Rotinas",
   insights: "Insights",
   categories: "Categorias",
+  notes: "Notas",
   account: "Conta",
 };
 
@@ -286,9 +290,56 @@ function renderApp() {
     renderInsights(lookup, streaks, todayStr);
   } else if (state.tab === "categories") {
     renderCategoriesManager();
+  } else if (state.tab === "notes") {
+    renderNotesTab({
+      container: appView,
+      notes: state.notes,
+      searchQuery: state.notesSearchQuery,
+      onSearchChange: (val) => {
+        state.notesSearchQuery = val;
+        renderApp();
+      },
+      onNewNote: () => openNoteEditor(null, false),
+      onOpenNote: (note) => openNoteEditor(note, true),
+      onTogglePin: async (note) => {
+        try {
+          await state.cloud.toggleNotePin(state.user.uid, note.id, !note.pinned);
+          showToast(!note.pinned ? "Nota fixada no topo." : "Nota desafixada.");
+        } catch (err) {
+          showToast(`Erro ao fixar nota: ${err.message || err}`);
+        }
+      },
+      onDeleteNote: async (note) => {
+        if (!confirm("Excluir esta nota da sua conta Google?")) return;
+        try {
+          await state.cloud.deleteNote(state.user.uid, note.id);
+          showToast("Nota excluída.");
+        } catch (err) {
+          showToast(`Erro ao excluir nota: ${err.message || err}`);
+        }
+      },
+    });
   } else {
     renderAccount();
   }
+}
+
+function openNoteEditor(initialNote, isExisting) {
+  openNoteEditorModal({
+    modalRoot,
+    initialNote,
+    isExisting,
+    onSave: (payload) => state.cloud.upsertNote(state.user.uid, payload),
+    onDelete: async (noteId) => {
+      try {
+        await state.cloud.deleteNote(state.user.uid, noteId);
+        showToast("Nota excluída.");
+      } catch (err) {
+        showToast(`Erro ao excluir nota: ${err.message || err}`);
+      }
+    },
+    onToast: showToast,
+  });
 }
 
 function accentClass(colorKey) {
@@ -1465,6 +1516,7 @@ function bootWithConfig(config) {
       state.categories = [];
       state.routines = [];
       state.logs = [];
+      state.notes = [];
       showScreen("auth");
       return;
     }
@@ -1486,6 +1538,11 @@ function bootWithConfig(config) {
         state.logs = items;
         setSyncBadge("online", fromCache ? "Cache offline" : "Tempo real");
         renderApp();
+      },
+      onNotes: (items, fromCache) => {
+        state.notes = items;
+        setSyncBadge("online", fromCache ? "Cache offline" : "Tempo real");
+        if (state.tab === "notes") renderApp();
       },
       onError: (err, scope) => {
         console.error("Firestore error in", scope, err);
