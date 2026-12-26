@@ -357,7 +357,7 @@ export function openNoteEditorModal({
   };
 
   modalRoot.innerHTML = `
-    <div class="modal note-editor-modal" role="dialog" aria-modal="true" aria-label="Editor de nota">
+    <div class="modal-card wide note-editor-modal" role="dialog" aria-modal="true" aria-label="Editor de nota">
       <div class="note-editor-header">
         <span id="noteSaveStatus" class="note-save-status">${esc(saveStateText)}</span>
         <div style="display:flex;align-items:center;gap:4px;">
@@ -420,11 +420,18 @@ export function openNoteEditorModal({
     }
     const isErr = voiceState.phase === "error";
     const showProgress = voiceState.phase === "loading";
+    const canCancel = voiceState.phase === "loading" || voiceState.phase === "transcribing";
     wrap.innerHTML = `
       <div class="note-voice-banner ${isErr ? "error" : ""}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <span>${esc(voiceState.message || "Processando localmente…")}${voiceState.phase === "recording" ? ` (${formatTimer(voiceState.secs || 0)})` : ""}</span>
-          ${isErr ? `<button type="button" id="closeVoiceErrBtn" class="note-icon-btn" style="width:28px;height:28px;">✕</button>` : ""}
+          ${
+            isErr
+              ? `<button type="button" id="closeVoiceErrBtn" class="note-icon-btn" style="width:28px;height:28px;" aria-label="Fechar aviso">✕</button>`
+              : canCancel
+                ? `<button type="button" id="cancelVoiceBtn" class="btn btn-tonal btn-sm" style="min-height:28px;padding:0 10px;">Cancelar</button>`
+                : ""
+          }
         </div>
         ${
           showProgress
@@ -436,6 +443,12 @@ export function openNoteEditorModal({
     wrap.querySelector("#closeVoiceErrBtn")?.addEventListener("click", () => {
       voiceState = { phase: "idle", progress: 0, message: "", secs: 0 };
       renderVoiceArea();
+    });
+    wrap.querySelector("#cancelVoiceBtn")?.addEventListener("click", () => {
+      voice.cancel();
+      voiceState = { phase: "idle", progress: 0, message: "", secs: 0 };
+      renderVoiceArea();
+      renderVoiceButton();
     });
   };
 

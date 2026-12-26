@@ -954,11 +954,12 @@ textarea.config-input {
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
   background: color-mix(in srgb, var(--surface) 95%, transparent);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--outline);
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
 }
 
 .bottom-nav button {
@@ -968,11 +969,16 @@ textarea.config-input {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: 8px 4px;
+  padding: 7px 2px;
+  min-width: 0;
   border-radius: 12px;
-  font-size: 0.72rem;
+  font-size: 0.67rem;
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -1750,9 +1756,14 @@ textarea.config-input {
 }
 
 .note-editor-modal {
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+  padding: 20px;
   max-width: 720px;
   width: 100%;
-  max-height: 88vh;
+  max-height: 88dvh;
   display: flex;
   flex-direction: column;
   gap: 10px;

@@ -1,5 +1,18 @@
-// Manages local microphone capture and hands 16kHz mono Float32Array buffers
-// directly to the local Whisper Web Worker (zero external audio uploads).
+// Manages local microphone capture and resamples audio to 16kHz mono Float32Array
+// inside browser RAM before sending it only to the local Whisper Web Worker.
+
+const TARGET_SAMPLE_RATE = 16000;
+const DECODE_TIMEOUT_MS = 15000;
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]);
+}
 
 export class LocalWhisperVoice {
   constructor({ onStatus, onText, onTimer }) {
@@ -9,10 +22,13 @@ export class LocalWhisperVoice {
     this.worker = null;
     this.mediaRecorder = null;
     this.mediaStream = null;
+    this.audioCtx = null;
     this.chunks = [];
     this.timerInterval = null;
     this.startedAt = 0;
     this.isRecording = false;
+    this.isCancelled = false;
+    this.mimeType = "";
   }
 
   ensureWorker() {
@@ -21,6 +37,7 @@ export class LocalWhisperVoice {
       type: "module",
     });
     this.worker.onmessage = (event) => {
+      if (this.isCancelled) return;
       const data = event.data || {};
       if (data.status === "loading") {
         this.onStatus({ phase: "loading", progress: data.progress || 0, message: data.message });
@@ -41,10 +58,30 @@ export class LocalWhisperVoice {
       this.onStatus({
         phase: "error",
         progress: 0,
-        message: `Erro no worker de voz local: ${err?.message || "falha ao inicializar"}.`,
+        message: `Erro no worker de voz local: ${err?.message || "falha ao inicializar (verifique se o escudo do navegador bloqueou o módulo)"}.`,
+      });
+    };
+    this.worker.onmessageerror = () => {
+      this.onStatus({
+        phase: "error",
+        progress: 0,
+        message: "Falha ao trocar dados com o worker de voz local.",
       });
     };
     return this.worker;
+  }
+
+  unlockAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.audioCtx || this.audioCtx.state === "closed") {
+      // Avoid forcing 16kHz here because some Android Chromium HALs hang on unsupported rates
+      this.audioCtx = new AudioCtx();
+    }
+    if (this.audioCtx.state === "suspended") {
+      this.audioCtx.resume().catch(() => {});
+    }
+    return this.audioCtx;
   }
 
   async startRecording() {
@@ -58,24 +95,28 @@ export class LocalWhisperVoice {
       return;
     }
 
+    this.isCancelled = false;
     try {
-      // Lazy-initialize worker on first mic tap so initial app load stays light
-      this.ensureWorker();
+      // Unlock AudioContext right inside the user gesture for reliable mobile decoding
+      this.unlockAudioContext();
       this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       this.chunks = [];
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-          ? "audio/webm"
-          : "";
-      this.mediaRecorder = mimeType
-        ? new MediaRecorder(this.mediaStream, { mimeType })
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/mp4",
+      ];
+      this.mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      this.mediaRecorder = this.mimeType
+        ? new MediaRecorder(this.mediaStream, { mimeType: this.mimeType })
         : new MediaRecorder(this.mediaStream);
 
       this.mediaRecorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
       };
       this.mediaRecorder.onstop = () => {
+        if (this.isCancelled) return;
         this._handleRecordingStopped().catch((err) => {
           this.onStatus({
             phase: "error",
@@ -85,7 +126,8 @@ export class LocalWhisperVoice {
         });
       };
 
-      this.mediaRecorder.start();
+      // Use timeslice so mobile Chromium/Vivaldi reliably flushes chunks even on short clips
+      this.mediaRecorder.start(250);
       this.isRecording = true;
       this.startedAt = Date.now();
       this.onTimer(0);
@@ -114,13 +156,17 @@ export class LocalWhisperVoice {
     clearInterval(this.timerInterval);
     this.timerInterval = null;
     try {
-      this.mediaRecorder.stop();
+      if (this.mediaRecorder.state !== "inactive") {
+        this.mediaRecorder.requestData?.();
+        this.mediaRecorder.stop();
+      }
     } catch {
       this._releaseStream();
     }
   }
 
   cancel() {
+    this.isCancelled = true;
     this.isRecording = false;
     clearInterval(this.timerInterval);
     this.timerInterval = null;
@@ -134,6 +180,10 @@ export class LocalWhisperVoice {
       // ignore teardown errors
     }
     this._releaseStream();
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
     this.onStatus({ phase: "idle", progress: 0, message: "" });
   }
 
@@ -143,39 +193,78 @@ export class LocalWhisperVoice {
     this._releaseStream();
 
     if (!rawChunks.length) {
-      this.onStatus({ phase: "idle", progress: 0, message: "" });
+      this.onStatus({
+        phase: "error",
+        progress: 0,
+        message: "Nenhum áudio foi capturado. Segure a gravação por pelo menos 1 segundo.",
+      });
       return;
     }
 
-    this.onStatus({ phase: "transcribing", progress: 0, message: "Preparando áudio local…" });
-    const blob = new Blob(rawChunks, { type: rawChunks[0].type || "audio/webm" });
-    const arrayBuffer = await blob.arrayBuffer();
-
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const audioCtx = new AudioCtx({ sampleRate: 16000 });
-    try {
-      const decoded = await audioCtx.decodeAudioData(arrayBuffer);
-      // Mix down to mono Float32Array (Whisper requires 16kHz mono)
-      const pcm =
-        decoded.numberOfChannels > 1
-          ? this._mixToMono(decoded)
-          : new Float32Array(decoded.getChannelData(0));
-      const worker = this.ensureWorker();
-      worker.postMessage({ type: "transcribe", audio: pcm }, [pcm.buffer]);
-    } finally {
-      await audioCtx.close().catch(() => {});
+    this.onStatus({ phase: "transcribing", progress: 0, message: "Decodificando áudio local…" });
+    const blob = new Blob(rawChunks, { type: rawChunks[0].type || this.mimeType || "audio/webm" });
+    if (blob.size < 200) {
+      this.onStatus({
+        phase: "error",
+        progress: 0,
+        message: "Áudio muito curto. Tente gravar novamente.",
+      });
+      return;
     }
+
+    const arrayBuffer = await blob.arrayBuffer();
+    const audioCtx = this.unlockAudioContext();
+    if (!audioCtx) {
+      throw new Error("AudioContext indisponível neste navegador.");
+    }
+
+    const decoded = await withTimeout(
+      audioCtx.decodeAudioData(arrayBuffer.slice(0)),
+      DECODE_TIMEOUT_MS,
+      "Tempo esgotado ao decodificar o áudio gravado neste navegador."
+    );
+
+    if (!decoded || decoded.duration < 0.15) {
+      this.onStatus({
+        phase: "error",
+        progress: 0,
+        message: "Áudio muito curto. Grave pelo menos 1 segundo de fala.",
+      });
+      return;
+    }
+
+    const pcm = await this._resampleTo16kMono(decoded);
+    if (this.isCancelled) return;
+
+    this.onStatus({ phase: "loading", progress: 5, message: "Iniciando Whisper local…" });
+    const worker = this.ensureWorker();
+    worker.postMessage({ type: "transcribe", audio: pcm }, [pcm.buffer]);
   }
 
-  _mixToMono(audioBuffer) {
-    const len = audioBuffer.length;
-    const out = new Float32Array(len);
-    const chCount = audioBuffer.numberOfChannels;
-    for (let ch = 0; ch < chCount; ch++) {
-      const data = audioBuffer.getChannelData(ch);
-      for (let i = 0; i < len; i++) {
-        out[i] += data[i] / chCount;
-      }
+  async _resampleTo16kMono(audioBuffer) {
+    if (audioBuffer.sampleRate === TARGET_SAMPLE_RATE && audioBuffer.numberOfChannels === 1) {
+      return new Float32Array(audioBuffer.getChannelData(0));
+    }
+
+    const targetLength = Math.max(1, Math.ceil(audioBuffer.duration * TARGET_SAMPLE_RATE));
+    const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (OfflineCtx) {
+      const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
+      const source = offline.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(offline.destination);
+      source.start(0);
+      const rendered = await offline.startRendering();
+      return new Float32Array(rendered.getChannelData(0));
+    }
+
+    // Simple linear fallback if OfflineAudioContext is unavailable
+    const ch0 = audioBuffer.getChannelData(0);
+    const ratio = audioBuffer.sampleRate / TARGET_SAMPLE_RATE;
+    const out = new Float32Array(targetLength);
+    for (let i = 0; i < targetLength; i++) {
+      const idx = Math.min(ch0.length - 1, Math.floor(i * ratio));
+      out[i] = ch0[idx];
     }
     return out;
   }
@@ -190,9 +279,9 @@ export class LocalWhisperVoice {
 
   dispose() {
     this.cancel();
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
+    if (this.audioCtx) {
+      this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
     }
   }
 }
