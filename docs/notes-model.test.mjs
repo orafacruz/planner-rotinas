@@ -11,6 +11,7 @@ import {
   handleEnterOnBlock,
   normalizeBlocks,
 } from "./notes-model.js";
+import { normalizeWhisperModelKey, preparePcmForWhisper } from "./notes-voice.js";
 
 test("normalizeBlocks guarantees at least one safe block and strips checked from non-check blocks", () => {
   const empty = normalizeBlocks([]);
@@ -101,4 +102,38 @@ test("getEffectiveNoteTitle falls back to first non-empty block or Sem título",
     "Ideia rápida"
   );
   assert.equal(getEffectiveNoteTitle({ title: "", blocks: [createBlock("text", "")] }), "Sem título");
+});
+
+test("preparePcmForWhisper rejects silent or very short clips", () => {
+  const silence = new Float32Array(16000).fill(0.002);
+  const resSilence = preparePcmForWhisper(silence, 16000);
+  assert.equal(resSilence.ok, false);
+  assert.equal(resSilence.reason, "silent");
+
+  const shortBurst = new Float32Array(16000);
+  shortBurst.fill(0.2, 4000, 4100);
+  const resShort = preparePcmForWhisper(shortBurst, 16000);
+  assert.equal(resShort.ok, false);
+});
+
+test("preparePcmForWhisper trims outer silence, removes DC offset, and normalizes quiet speech", () => {
+  const sr = 16000;
+  const pcm = new Float32Array(sr * 3);
+  const dc = 0.05;
+  pcm.fill(dc);
+  // 0.6s of quiet oscillating speech between 1.0s and 1.6s
+  for (let i = sr; i < Math.round(sr * 1.6); i++) {
+    pcm[i] = dc + Math.sin(i * 0.25) * 0.2;
+  }
+  const res = preparePcmForWhisper(pcm, sr);
+  assert.equal(res.ok, true);
+  // Original 3.0s should be trimmed down close to 0.6s + 0.3s padding (~0.9s)
+  assert.ok(res.durationSec > 0.8 && res.durationSec < 1.1, `unexpected duration ${res.durationSec}`);
+  let peak = 0;
+  for (let i = 0; i < res.pcm.length; i++) {
+    peak = Math.max(peak, Math.abs(res.pcm[i]));
+  }
+  assert.ok(peak > 0.85 && peak <= 1.0, `unexpected normalized peak ${peak}`);
+  assert.equal(normalizeWhisperModelKey("small"), "small");
+  assert.equal(normalizeWhisperModelKey("tiny"), "base");
 });

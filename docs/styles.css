@@ -1946,9 +1946,45 @@ textarea.config-input {
   transition: width 0.2s ease;
 }
 
+.note-voice-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note-model-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--on-muted);
+}
+
+.note-model-select {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--outline);
+  background: var(--surface-variant);
+  color: var(--on-bg);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.note-model-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .note-privacy-tag {
   font-size: 0.72rem;
+  line-height: 1.38;
   color: var(--success);
   font-weight: 600;
 }
+
 

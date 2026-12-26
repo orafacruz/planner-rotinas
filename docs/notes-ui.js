@@ -13,7 +13,39 @@ import {
   handleEnterOnBlock,
   normalizeBlocks,
 } from "./notes-model.js";
-import { LocalWhisperVoice } from "./notes-voice.js";
+import {
+  LocalWhisperVoice,
+  WHISPER_MODEL_OPTIONS,
+  normalizeWhisperModelKey,
+} from "./notes-voice.js";
+
+const WHISPER_MODEL_STORAGE_KEY = "planner_whisper_model";
+
+function getDefaultWhisperModel() {
+  try {
+    return typeof window !== "undefined" && window.innerWidth >= 760 ? "small" : "base";
+  } catch {
+    return "base";
+  }
+}
+
+function loadPreferredWhisperModel() {
+  try {
+    const saved = localStorage.getItem(WHISPER_MODEL_STORAGE_KEY);
+    if (saved === "base" || saved === "small") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return getDefaultWhisperModel();
+}
+
+function savePreferredWhisperModel(key) {
+  try {
+    localStorage.setItem(WHISPER_MODEL_STORAGE_KEY, normalizeWhisperModelKey(key));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 let activeVoiceController = null;
 let saveTimer = null;
@@ -260,6 +292,7 @@ export function openNoteEditorModal({
   let saveStateText = isExisting ? "Salvo" : "Novo rascunho";
   let saveIsError = false;
   let focusedIndex = 0;
+  let selectedModelKey = loadPreferredWhisperModel();
   let voiceState = { phase: "idle", progress: 0, message: "", secs: 0 };
 
   const isEmpty = () => !draft.title.trim() && draft.blocks.every((b) => !b.text.trim());
@@ -314,6 +347,7 @@ export function openNoteEditorModal({
   };
 
   const voice = new LocalWhisperVoice({
+    modelKey: selectedModelKey,
     onStatus: (st) => {
       voiceState = { ...voiceState, ...st };
       renderVoiceArea();
@@ -392,8 +426,19 @@ export function openNoteEditorModal({
           🎤 Voz local
         </button>
       </div>
-      <div class="note-privacy-tag">
-        🔒 Whisper local: na 1ª vez baixa o modelo compacto no navegador; o áudio nunca sai do seu aparelho.
+      <div class="note-voice-meta">
+        <label class="note-model-label" for="noteWhisperModelSelect">
+          Modelo local
+          <select id="noteWhisperModelSelect" class="note-model-select" aria-label="Modelo Whisper local">
+            ${WHISPER_MODEL_OPTIONS.map(
+              (opt) =>
+                `<option value="${opt.key}" ${opt.key === selectedModelKey ? "selected" : ""}>${esc(opt.label)} · ${esc(opt.sizeHint)}</option>`
+            ).join("")}
+          </select>
+        </label>
+        <div class="note-privacy-tag">
+          🔒 100% local (áudio não sai do aparelho). Na 1ª vez o modelo é salvo no navegador. No celular, o <strong>app Android</strong> usa reconhecimento offline nativo em PT-BR (mais rápido e fiel).
+        </div>
       </div>
     </div>
   `;
@@ -401,6 +446,12 @@ export function openNoteEditorModal({
 
   const renderVoiceButton = () => {
     const btn = modalRoot.querySelector("#noteVoiceBtn");
+    const sel = modalRoot.querySelector("#noteWhisperModelSelect");
+    const isBusy =
+      voiceState.phase === "recording" ||
+      voiceState.phase === "transcribing" ||
+      voiceState.phase === "loading";
+    if (sel) sel.disabled = isBusy;
     if (!btn) return;
     if (voiceState.phase === "recording") {
       btn.classList.add("recording");
@@ -610,6 +661,16 @@ export function openNoteEditorModal({
     focusedIndex = draft.blocks.length - 1;
     renderBlocks(focusedIndex);
     scheduleSave();
+  });
+
+  modalRoot.querySelector("#noteWhisperModelSelect")?.addEventListener("change", (e) => {
+    selectedModelKey = normalizeWhisperModelKey(e.target.value);
+    savePreferredWhisperModel(selectedModelKey);
+    voice.setModel(selectedModelKey);
+    const chosen = WHISPER_MODEL_OPTIONS.find((opt) => opt.key === selectedModelKey);
+    onToast?.(
+      `Modelo ajustado para Whisper ${chosen?.label || selectedModelKey} (download único ao gravar).`
+    );
   });
 
   modalRoot.querySelector("#noteVoiceBtn").addEventListener("click", () => {
